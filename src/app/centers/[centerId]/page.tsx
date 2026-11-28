@@ -7,7 +7,7 @@ import { formatCurrency, formatDate, getToday, getWalletIcon } from '@/lib/utils
 import Modal from '@/components/Modal';
 import CenterSessionMeter from '@/components/CenterSessionMeter';
 import { useApp } from '@/contexts/AppContext';
-import { IncomeSource, CenterStudent, StudentSession, StudentPayment, CenterSettlement, CenterGroupSession, CenterCycleStats, Wallet, Transaction } from '@/db/types';
+import { IncomeSource, CenterStudent, StudentSession, StudentPayment, CenterSettlement, CenterGroupSession, CenterCycleStats, CenterGroupCollection, Wallet, Transaction } from '@/db/types';
 
 type Tab = 'students' | 'sessions' | 'reports' | 'settlements' | 'rentals';
 type PaymentFilter = 'all' | 'paid' | 'partial' | 'unpaid' | 'unknown';
@@ -17,6 +17,14 @@ const FAROUK_GROUPS = [
   'تانية بكالوريا لغات',
   'أولى ثانوي لغات',
 ] as const;
+
+/** The one group the center collects from and pays him a share of each cycle. */
+const FAROUK_ARABIC_GROUP = 'تانية بكالوريا عربي';
+
+/** Percentages with Arabic-Indic digits, to match the rest of the page. */
+function arNum(n: number): string {
+  return new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 }).format(n);
+}
 
 export default function CenterDetailPage() {
   const app = useApp();
@@ -30,6 +38,11 @@ export default function CenterDetailPage() {
   const [payments, setPayments] = useState<StudentPayment[]>([]);
   const [settlements, setSettlements] = useState<CenterSettlement[]>([]);
   const [groupSessions, setGroupSessions] = useState<CenterGroupSession[]>([]);
+  const [groupCollections, setGroupCollections] = useState<CenterGroupCollection[]>([]);
+  const [collectedCycles, setCollectedCycles] = useState<number[]>([]);
+  // When the center collects an Arabic cycle the amount can differ from the
+  // computed dues, so the button asks for it, prefilled with the computed one.
+  const [arabicBookAmount, setArabicBookAmount] = useState<string | null>(null);
   const [rentals, setRentals] = useState<Transaction[]>([]);
   const [wallets, setWallets] = useState<Wallet[]>([]);
   const [mounted, setMounted] = useState(false);
@@ -46,7 +59,6 @@ export default function CenterDetailPage() {
   const [showSettlement, setShowSettlement] = useState(false);
   const [showPayRental, setShowPayRental] = useState(false);
   const [showAddGroupSession, setShowAddGroupSession] = useState(false);
-  const [sessionTargetGroup, setSessionTargetGroup] = useState<string | undefined>(undefined);
   const [rateInput, setRateInput] = useState('');
 
   // Center type helpers
@@ -62,6 +74,8 @@ export default function CenterDetailPage() {
     setPayments(db.getStudentPayments(centerId));
     setSettlements(db.getCenterSettlements(centerId));
     setGroupSessions(db.getCenterGroupSessions(centerId));
+    setGroupCollections(db.getGroupCollections(centerId));
+    setCollectedCycles(db.getCollectedCycles(centerId));
     setWallets(db.getWallets());
     if (centerId === 'src_4geeks') {
       setRentals(db.getCenterExpenses('src_4geeks'));
@@ -78,12 +92,19 @@ export default function CenterDetailPage() {
     setMounted(true);
   }, [refresh]);
 
+  // 8-session cycle state (used by centers that pay him per cycle)
+  const cycleStats = useMemo(() => {
+    return db.getCenterCycleStats(centerId);
+  }, [centerId, groupSessions, sessions, payments, settlements]);
+  const isCurrentCycleCollected = collectedCycles.includes(cycleStats.cycleNumber);
+  const cycleValue = useMemo(() => db.getCenterFullCycleValue(centerId, cycleStats.cycleNumber), [centerId, students, source, cycleStats.cycleNumber]);
+
   // Per-student calculations
   const studentStats = useMemo(() => {
     const stats: Record<string, {
       totalEarned: number; totalPaid: number; remaining: number;
       paidToMe: number; paidToCenter: number; sessionsCount: number;
-      status: PaymentFilter;
+      status: PaymentFilter; centerCollects: boolean; centerPaysCycle: boolean; startsLater: boolean;
     }> = {};
     students.forEach(st => {
       const stSessions = sessions.filter(s => s.studentId === st.id && s.status === 'completed');
@@ -93,11 +114,20 @@ export default function CenterDetailPage() {
       const paidTotal = stPayments.reduce((s, p) => s + p.amount, 0);
       const paidToMe = stPayments.filter(p => p.receivedBy === 'me').reduce((s, p) => s + p.amount, 0);
       const paidToCenter = stPayments.filter(p => p.receivedBy === 'center').reduce((s, p) => s + p.amount, 0);
-      const remaining = Math.max(0, earned - paidTotal);
+      // The Arabic group pays the center, not him, so he never records their
+      // payments and there is nothing to chase per student.
+      const centerCollectsForStudent = isFarouk && st.group === FAROUK_ARABIC_GROUP;
+      // A student added for a later cycle does not count (or carry a due) in this one.
+      const startsLater = isCenterPays && (st.startCycle ?? 1) > cycleStats.cycleNumber;
+      // At a center that pays him, the center collects from the students itself, so a
+      // student never carries a due here: the cycle is settled as a whole.
+      const remaining = (centerCollectsForStudent || isCenterPays) ? 0 : Math.max(0, earned - paidTotal);
 
       let status: PaymentFilter = 'unpaid';
-      if (isCenterPays && stPayments.length === 0 && stSessions.length === 0) {
+      if (centerCollectsForStudent) {
         status = 'unknown';
+      } else if (isCenterPays) {
+        status = isCurrentCycleCollected ? 'paid' : 'unknown';
       } else if (paidTotal > 0) {
         if (earned > 0) {
           if (paidTotal >= earned) {
@@ -118,10 +148,10 @@ export default function CenterDetailPage() {
         }
       }
 
-      stats[st.id] = { totalEarned: earned, totalPaid: paidTotal, remaining, paidToMe, paidToCenter, sessionsCount: stSessions.length, status };
+      stats[st.id] = { totalEarned: earned, totalPaid: paidTotal, remaining, paidToMe, paidToCenter, sessionsCount: stSessions.length, status, centerCollects: centerCollectsForStudent, centerPaysCycle: isCenterPays, startsLater };
     });
     return stats;
-  }, [students, sessions, payments, isCenterPays]);
+  }, [students, sessions, payments, isCenterPays, isFarouk, isCurrentCycleCollected, cycleStats.cycleNumber]);
 
   // Counts of students by payment status for the filter pills
   const statusCounts = useMemo(() => {
@@ -195,6 +225,38 @@ export default function CenterDetailPage() {
     return groupMap;
   }, [isFarouk, students, studentStats]);
 
+  // Farouk runs two ways: he collects the languages groups himself and owes the
+  // center its cut, and the center collects the Arabic group and pays him his cut.
+  const faroukSplit = useMemo(() => {
+    if (!isFarouk) return null;
+    const rate = source?.commissionRate ?? 20;
+    const arabicDues = students
+      .filter(st => st.isActive && st.group === FAROUK_ARABIC_GROUP)
+      .reduce((sum, st) => sum + (studentStats[st.id]?.totalEarned || 0), 0);
+    const arabicCycleShare = Math.round(arabicDues * (100 - rate)) / 100;
+    const bookedArabic = groupCollections.reduce((sum, c) => sum + c.myShare, 0);
+    const owedToMe = (summary.receivable as number) + bookedArabic;
+    const owedToCenter = summary.liability as number;
+    const net = owedToMe - owedToCenter - (summary.totalSettled as number);
+    return { rate, arabicDues, arabicCycleShare, bookedArabic, owedToMe, owedToCenter, net };
+  }, [isFarouk, source, students, studentStats, groupCollections, summary]);
+
+  const arabicBookGross = parseFloat(arabicBookAmount || '') || 0;
+  const arabicBookShare = faroukSplit ? Math.round(arabicBookGross * (100 - faroukSplit.rate)) / 100 : 0;
+
+  const bookArabicCycle = () => {
+    if (!faroukSplit || arabicBookGross <= 0) return;
+    db.addGroupCollection({
+      centerId,
+      group: FAROUK_ARABIC_GROUP,
+      date: getToday(),
+      grossAmount: arabicBookGross,
+      myShare: arabicBookShare,
+    });
+    setArabicBookAmount(null);
+    handleMutation();
+  };
+
   // Filter students (Group + Payment Status)
   const filteredStudents = useMemo(() => {
     let active = students.filter(s => s.isActive);
@@ -208,13 +270,6 @@ export default function CenterDetailPage() {
     if (paymentFilter === 'all') return active;
     return active.filter(s => studentStats[s.id]?.status === paymentFilter);
   }, [students, isFarouk, selectedGroup, paymentFilter, studentStats]);
-
-  // 8-Session Cycle Stats & Owed calculation
-  const cycleStats = useMemo(() => {
-    return db.getCenterCycleStats(centerId);
-  }, [centerId, groupSessions, sessions, payments, settlements]);
-
-  const isCycleReady = db.getReadyCycles(centerId).includes(cycleStats.cycleNumber);
 
   if (!mounted || !source) return null;
 
@@ -268,7 +323,7 @@ export default function CenterDetailPage() {
         stats={cycleStats}
         centerName={source.nameAr}
         settled={isCenterPays
-          ? (isCycleReady && summary.owedByCenter === 0)
+          ? (isCurrentCycleCollected && summary.owedByCenter === 0)
           : (summary.owedByCenter === 0 && settlements.length > 0)}
         onAddSession={() => setShowAddGroupSession(true)}
         onSettle={(isCenterPays || isFarouk) ? () => setShowSettlement(true) : undefined}
@@ -327,30 +382,36 @@ export default function CenterDetailPage() {
               <p className="text-xs text-emerald-800 font-bold">تحصيل دورات {source.nameAr}</p>
               <p className="text-[11px] text-emerald-700">
                 الدورة #{cycleStats.cycleNumber} — {cycleStats.sessionInCycle} من 8 حصص
+                {isCurrentCycleCollected ? ' · اتحصّلت ✓' : ''}
               </p>
             </div>
-            <button
-              onClick={() => { db.setCycleReady(centerId, cycleStats.cycleNumber, !isCycleReady); handleMutation(); }}
-              className={`px-3 py-2 rounded-xl text-[11px] font-bold active:scale-95 shadow ${isCycleReady ? 'bg-gray-200 text-gray-700' : 'bg-amber-500 text-white'}`}
-            >
-              {isCycleReady ? 'إلغاء الجاهزية' : 'الطلبة دفعت كلها — جاهز للتحصيل'}
-            </button>
           </div>
           <div className="grid grid-cols-2 gap-2 text-center text-xs">
             <div className="bg-white rounded-xl p-2 border border-emerald-100">
-              <p className="text-[10px] text-emerald-700">جاهز للتحصيل</p>
-              <p className="font-bold text-emerald-800">{formatCurrency(summary.owedByCenter)}</p>
+              <p className="text-[10px] text-emerald-700">مستحق هذه الدورة (٨ حصص كاملة)</p>
+              <p className="font-bold text-emerald-800">{formatCurrency(isCurrentCycleCollected ? 0 : cycleValue.share)}</p>
             </div>
             <div className="bg-white rounded-xl p-2 border border-gray-200">
-              <p className="text-[10px] text-gray-500">معلّق — مستني تحصيل السنتر</p>
+              <p className="text-[10px] text-gray-500">دورات سابقة لسه متحصّلتش</p>
               <p className="font-bold text-gray-700">{formatCurrency(summary.pending as number)}</p>
             </div>
           </div>
+          {cycleValue.perSession > 0 && (
+            <p className="text-[10px] text-emerald-800 leading-4">
+              {cycleValue.studentCount} طالب × 8 حصص × {formatCurrency(cycleValue.perSession)} = {formatCurrency(cycleValue.gross)} · نصيبك {arNum(100 - (source.commissionRate ?? 0))}٪ = {formatCurrency(cycleValue.share)}
+            </p>
+          )}
+          {cycleValue.perSession === 0 && (
+            <p className="text-[11px] text-red-700 bg-red-50 border border-red-200 rounded-lg px-2 py-1.5 leading-4">
+              مفيش سعر حصة أو شهرية متسجل للطلبة، فقيمة الدورة طلعت صفر. حدّد السعر من «تعديل» في بيانات كل طالب.
+            </p>
+          )}
           <button
             onClick={() => setShowSettlement(true)}
-            className="w-full bg-emerald-600 hover:bg-emerald-700 text-white py-2.5 rounded-xl text-xs font-bold active:scale-95 shadow"
+            disabled={isCurrentCycleCollected || cycleValue.share <= 0}
+            className="w-full bg-emerald-600 hover:bg-emerald-700 text-white py-2.5 rounded-xl text-xs font-bold active:scale-95 shadow disabled:opacity-50"
           >
-            💰 استلام دفعة من السنتر
+            💰 استلام دفعة من السنتر — الدورة #{cycleStats.cycleNumber}
           </button>
         </div>
       )}
@@ -408,19 +469,52 @@ export default function CenterDetailPage() {
         </div>
       )}
 
+      {/* Al Farouk account: what he owes the center and what the center owes him */}
+      {isFarouk && faroukSplit && (
+        <div className="bg-white rounded-2xl p-4 shadow-sm border border-gray-100 space-y-2">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xs font-bold text-gray-700">حساب الفاروق</h2>
+            <button
+              onClick={() => setShowSettlement(true)}
+              className="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1.5 rounded-lg active:scale-95"
+            >
+              💰 تسوية
+            </button>
+          </div>
+          <div className="grid grid-cols-2 gap-2 text-center">
+            <div className="bg-red-50 rounded-xl p-2.5 border border-red-100">
+              <p className="text-[10px] text-red-700">مستحق للسنتر (اللغات)</p>
+              <p className="text-base font-bold text-red-700">{formatCurrency(faroukSplit.owedToCenter)}</p>
+            </div>
+            <div className="bg-emerald-50 rounded-xl p-2.5 border border-emerald-100">
+              <p className="text-[10px] text-emerald-700">مستحق لي (العربي)</p>
+              <p className="text-base font-bold text-emerald-700">{formatCurrency(faroukSplit.owedToMe)}</p>
+            </div>
+          </div>
+          <div className="flex items-center justify-between bg-gray-50 rounded-xl px-3 py-2">
+            <p className="text-[11px] font-bold text-gray-600">الصافي</p>
+            <p className={`text-sm font-bold ${faroukSplit.net >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
+              {faroukSplit.net >= 0 ? 'لي' : 'عليّ'} {formatCurrency(Math.abs(faroukSplit.net))}
+            </p>
+          </div>
+          <p className="text-[10px] text-gray-400 leading-4">
+            اللغات: أنت بتحصّل من الطلبة وبتدّي السنتر {arNum(faroukSplit.rate)}٪. العربي: السنتر بيحصّل وبيّدفعلك {arNum(100 - faroukSplit.rate)}٪ بعد كل دورة.
+          </p>
+        </div>
+      )}
+
       {/* Al Farouk 3-Group Overview Card */}
       {isFarouk && (
         <div className="space-y-2">
           <div className="flex items-center justify-between">
             <h2 className="text-xs font-bold text-gray-700">تقسيمة مجموعات سنتر الفاروق</h2>
-            <span className="text-[10px] text-gray-400">اختر مجموعة للفلترة وتسجيل حصصها</span>
+            <span className="text-[10px] text-gray-400">اختر مجموعة للفلترة السريعة</span>
           </div>
 
           <div className="grid grid-cols-3 gap-2">
             {FAROUK_GROUPS.map((grpName, idx) => {
               const gStat = faroukGroupStats[grpName];
               const isSelected = selectedGroup === grpName;
-              const gSessions = groupSessions.filter(s => s.groupName === grpName);
               const badgeColors = [
                 { bg: 'bg-blue-50', border: 'border-blue-200', text: 'text-blue-700', active: 'bg-blue-600 text-white' },
                 { bg: 'bg-purple-50', border: 'border-purple-200', text: 'text-purple-700', active: 'bg-purple-600 text-white' },
@@ -428,58 +522,101 @@ export default function CenterDetailPage() {
               ][idx];
 
               return (
-                <div
+                <button
                   key={grpName}
-                  className={`p-2.5 rounded-xl border text-xs flex flex-col justify-between transition-all ${
+                  onClick={() => setSelectedGroup(isSelected ? 'all' : grpName)}
+                  className={`p-2.5 rounded-xl text-right transition-all border text-xs ${
                     isSelected ? `${badgeColors.active} shadow-md border-transparent` : `${badgeColors.bg} ${badgeColors.border} ${badgeColors.text}`
                   }`}
                 >
-                  <button
-                    type="button"
-                    onClick={() => setSelectedGroup(isSelected ? 'all' : grpName)}
-                    className="text-right w-full"
-                  >
-                    <p className="font-bold leading-tight truncate">{grpName}</p>
-                    <div className="flex justify-between items-center mt-1 text-[10px] opacity-90">
-                      <span>{gStat?.count || 0} طالب</span>
-                      <span className="font-black">{gSessions.length} حصص</span>
-                    </div>
-                    <p className="font-bold text-[11px] mt-0.5">{formatCurrency(gStat?.earned || 0)}</p>
-                    {gStat && gStat.remaining > 0 && (
-                      <p className={`text-[10px] font-medium ${isSelected ? 'text-amber-200' : 'text-red-500'}`}>باقي: {formatCurrency(gStat.remaining)}</p>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setSessionTargetGroup(grpName);
-                      setShowAddGroupSession(true);
-                    }}
-                    className={`mt-2 py-1 px-1.5 rounded-lg text-[10px] font-bold text-center transition-all ${
-                      isSelected ? 'bg-white/20 hover:bg-white/30 text-white' : 'bg-white hover:bg-gray-50 text-gray-700 shadow-xs border border-gray-200'
-                    }`}
-                  >
-                    ➕ تسجيل حصة
-                  </button>
-                </div>
+                  <p className="font-bold leading-tight truncate">{grpName}</p>
+                  <p className="text-[10px] mt-1 opacity-80">{gStat?.count || 0} طالب</p>
+                  <p className="font-bold text-[11px] mt-0.5">{formatCurrency(gStat?.earned || 0)}</p>
+                  {gStat && (
+                    <p className="text-[10px] mt-0.5 opacity-80">
+                      {grpName === FAROUK_ARABIC_GROUP
+                        ? `نصيبك ${arNum(100 - (source?.commissionRate ?? 20))}٪: ${formatCurrency(Math.round(gStat.earned * (100 - (source?.commissionRate ?? 20))) / 100)}`
+                        : `للسنتر ${arNum(source?.commissionRate ?? 20)}٪: ${formatCurrency(Math.round(gStat.paid * (source?.commissionRate ?? 20)) / 100)}`}
+                    </p>
+                  )}
+                </button>
               );
             })}
           </div>
 
           {selectedGroup !== 'all' && (
-            <div className="flex items-center justify-between bg-gray-100 px-3 py-1.5 rounded-xl text-xs">
-              <span className="text-gray-700">المجموعة المختارة: <strong>{selectedGroup}</strong> ({groupSessions.filter(s => s.groupName === selectedGroup).length} حصص مسجلة)</span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => { setSessionTargetGroup(selectedGroup); setShowAddGroupSession(true); }}
-                  className="bg-indigo-600 text-white px-2 py-0.5 rounded-lg text-[11px] font-bold hover:bg-indigo-700"
-                >
-                  ➕ تسجيل حصة للمجموعة
-                </button>
-                <button onClick={() => setSelectedGroup('all')} className="text-blue-600 font-bold hover:underline">عرض الكل</button>
+            <div className="flex items-center justify-between bg-gray-100 px-3 py-1.5 rounded-lg text-xs">
+              <span className="text-gray-700">فلترة المجموعة الحالية: <strong>{selectedGroup}</strong></span>
+              <button onClick={() => setSelectedGroup('all')} className="text-blue-600 font-bold hover:underline">عرض الكل</button>
+            </div>
+          )}
+
+          {/* Arabic group: one tap when the center has collected a cycle */}
+          {faroukSplit && (
+            <div className="bg-white rounded-xl p-3 shadow-sm border border-gray-100 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <p className="text-[11px] font-bold text-gray-700">دورة العربي (٨ حصص)</p>
+                  <p className="text-[10px] text-gray-500">
+                    {formatCurrency(faroukSplit.arabicDues)} للسنتر · نصيبك {formatCurrency(faroukSplit.arabicCycleShare)}
+                  </p>
+                </div>
+                {arabicBookAmount === null ? (
+                  <button
+                    onClick={() => setArabicBookAmount(String(faroukSplit.arabicDues))}
+                    disabled={faroukSplit.arabicCycleShare <= 0}
+                    className="bg-emerald-600 text-white text-[11px] font-bold px-3 py-2 rounded-xl active:scale-95 disabled:opacity-50"
+                  >
+                    السنتر حصّل
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => setArabicBookAmount(null)}
+                    className="bg-gray-100 text-gray-600 text-[11px] font-bold px-3 py-2 rounded-xl active:scale-95"
+                  >
+                    إلغاء
+                  </button>
+                )}
               </div>
+              {arabicBookAmount !== null && (
+                <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-2.5 space-y-2">
+                  <label className="block text-[10px] font-bold text-emerald-800">اللي السنتر حصّله من المجموعة</label>
+                  <input
+                    type="number"
+                    value={arabicBookAmount}
+                    onChange={e => setArabicBookAmount(e.target.value)}
+                    className="w-full p-2.5 border border-emerald-200 rounded-lg text-base font-bold text-center outline-none focus:ring-1 focus:ring-emerald-500 bg-white"
+                    autoFocus
+                  />
+                  <div className="flex items-center justify-between">
+                    <p className="text-[10px] text-emerald-800">
+                      نصيبك {arNum(100 - faroukSplit.rate)}٪: <strong>{formatCurrency(arabicBookShare)}</strong>
+                    </p>
+                    <button
+                      onClick={bookArabicCycle}
+                      disabled={arabicBookGross <= 0}
+                      className="bg-emerald-600 text-white text-[11px] font-bold px-3 py-1.5 rounded-lg active:scale-95 disabled:opacity-50"
+                    >
+                      سجّل
+                    </button>
+                  </div>
+                </div>
+              )}
+              {groupCollections.length > 0 && (
+                <div className="space-y-1">
+                  {groupCollections.map(c => (
+                    <div key={c.id} className="flex items-center justify-between bg-gray-50 rounded-lg px-2 py-1.5 text-[11px]">
+                      <span className="text-gray-600">{formatDate(c.date)} · {formatCurrency(c.myShare)}</span>
+                      <button
+                        onClick={() => { db.deleteGroupCollection(c.id); handleMutation(); }}
+                        className="text-red-400 hover:text-red-600 px-1"
+                      >
+                        🗑️
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -489,7 +626,7 @@ export default function CenterDetailPage() {
       <div className="flex gap-2 overflow-x-auto hide-scrollbar pb-1">
         {[
           { v: 'students' as Tab, l: `👥 الطلبة (${students.filter(s => s.isActive).length})` },
-          ...((is4Geeks || isFarouk) ? [{ v: 'sessions' as Tab, l: `📅 سجل الحصص (${groupSessions.length})` }] : []),
+          ...(is4Geeks ? [{ v: 'sessions' as Tab, l: `📅 سجل الحصص (${groupSessions.length})` }] : []),
           ...((isFarouk || isCenterPays) ? [{ v: 'settlements' as Tab, l: '💰 تسويات السنتر' }] : []),
           ...(is4Geeks ? [{ v: 'rentals' as Tab, l: '🏠 إيجار القاعات' }] : []),
           { v: 'reports' as Tab, l: '📊 التقارير' },
@@ -516,7 +653,7 @@ export default function CenterDetailPage() {
               { v: 'paid' as PaymentFilter, l: `مدفوع بالكامل 🟢 (${statusCounts.paid})` },
               { v: 'partial' as PaymentFilter, l: `دفع جزئي 🟡 (${statusCounts.partial})` },
               { v: 'unpaid' as PaymentFilter, l: `لم يدفع 🔴 (${statusCounts.unpaid})` },
-              ...(isCenterPays ? [{ v: 'unknown' as PaymentFilter, l: `غير معروف ⚪ (${statusCounts.unknown})` }] : []),
+              ...((isCenterPays || isFarouk) ? [{ v: 'unknown' as PaymentFilter, l: isCenterPays ? `مستني تحصيل السنتر ⚪ (${statusCounts.unknown})` : `السنتر بيحصّل ⚪ (${statusCounts.unknown})` }] : []),
             ].map(f => (
               <button
                 key={f.v}
@@ -545,7 +682,12 @@ export default function CenterDetailPage() {
                 const stat = studentStats[st.id];
                 if (!stat) return null;
                 const isExpanded = expandedStudent === st.id;
-                const statusBadge = stat.status === 'paid' ? { l: 'مدفوع بالكامل 🟢', c: 'bg-green-100 text-green-700' }
+                const statusBadge = stat.centerCollects ? { l: 'السنتر بيحصّل ⚪', c: 'bg-gray-100 text-gray-500' }
+                  : stat.startsLater ? { l: `يبدأ من الدورة #${st.startCycle} ⚪`, c: 'bg-gray-100 text-gray-500' }
+                  : stat.centerPaysCycle ? (stat.status === 'paid'
+                      ? { l: 'مدفوع عن طريق السنتر 🟢', c: 'bg-green-100 text-green-700' }
+                      : { l: 'مستني تحصيل السنتر ⚪', c: 'bg-gray-100 text-gray-500' })
+                  : stat.status === 'paid' ? { l: 'مدفوع بالكامل 🟢', c: 'bg-green-100 text-green-700' }
                   : stat.status === 'partial' ? { l: 'دفع جزئي 🟡', c: 'bg-amber-100 text-amber-700' }
                   : stat.status === 'unpaid' ? { l: 'لم يدفع 🔴', c: 'bg-red-100 text-red-700' }
                   : { l: 'غير معروف ⚪', c: 'bg-gray-100 text-gray-500' };
@@ -582,10 +724,20 @@ export default function CenterDetailPage() {
                         <p className="text-sm font-bold text-gray-800">
                           {stat.totalEarned > 0 ? formatCurrency(stat.totalEarned) : (stat.totalPaid > 0 ? formatCurrency(stat.totalPaid) : '0 ج.م')}
                         </p>
-                        {stat.remaining > 0 ? (
+                        {stat.centerCollects ? (
+                          <p className="text-[11px] text-gray-400">السنتر بيحصّل</p>
+                        ) : stat.startsLater ? (
+                          <p className="text-[11px] text-gray-400">من الدورة #{st.startCycle}</p>
+                        ) : stat.centerPaysCycle ? (
+                          <p className={`text-[11px] ${stat.status === 'paid' ? 'text-green-600 font-bold' : 'text-gray-400'}`}>
+                            {stat.status === 'paid' ? 'مدفوع عن طريق السنتر' : 'مستني تحصيل السنتر'}
+                          </p>
+                        ) : stat.remaining > 0 ? (
                           <p className="text-xs font-bold text-red-600">باقي: {formatCurrency(stat.remaining)}</p>
                         ) : stat.totalPaid > 0 ? (
                           <p className="text-[11px] font-bold text-green-600">مسدد بالكامل</p>
+                        ) : stat.totalEarned > 0 ? (
+                          <p className="text-[11px] font-bold text-red-600">لم يدفع</p>
                         ) : (
                           <p className="text-[11px] text-gray-400">لا مستحقات</p>
                         )}
@@ -600,15 +752,35 @@ export default function CenterDetailPage() {
                             <p className="text-[10px] text-gray-400">إجمالي المستحق</p>
                             <p className="text-sm font-bold text-gray-700">{formatCurrency(stat.totalEarned)}</p>
                           </div>
-                          <div className="bg-white rounded-lg p-2 border border-gray-100">
-                            <p className="text-[10px] text-gray-400">المدفوع</p>
-                            <p className="text-sm font-bold text-green-600">{formatCurrency(stat.totalPaid)}</p>
-                          </div>
-                          <div className="bg-white rounded-lg p-2 border border-gray-100">
-                            <p className="text-[10px] text-gray-400">المتبقي</p>
-                            <p className="text-sm font-bold text-red-600">{formatCurrency(Math.max(0, stat.remaining))}</p>
-                          </div>
+                          {stat.centerCollects || stat.centerPaysCycle || stat.startsLater ? (
+                            <div className="col-span-2 bg-white rounded-lg p-2 border border-gray-100 flex items-center justify-center">
+                              <p className="text-[10px] text-gray-500 leading-4">
+                                {stat.startsLater
+                                  ? `الطالب هيبدأ من الدورة #${st.startCycle}، ومش داخل في حساب الدورة الحالية.`
+                                  : stat.centerCollects
+                                  ? 'السنتر بيحصّل من الطلبة في المجموعة، ونصيبك بينزل من زر «السنتر حصّل» بعد الدورة.'
+                                  : 'السنتر بيحصّل من الطلبة، ودفعتك بتتسجل مرة واحدة لكل دورة من زر «استلام دفعة من السنتر».'}
+                              </p>
+                            </div>
+                          ) : (
+                            <>
+                              <div className="bg-white rounded-lg p-2 border border-gray-100">
+                                <p className="text-[10px] text-gray-400">المدفوع</p>
+                                <p className="text-sm font-bold text-green-600">{formatCurrency(stat.totalPaid)}</p>
+                              </div>
+                              <div className="bg-white rounded-lg p-2 border border-gray-100">
+                                <p className="text-[10px] text-gray-400">المتبقي</p>
+                                <p className="text-sm font-bold text-red-600">{formatCurrency(Math.max(0, stat.remaining))}</p>
+                              </div>
+                            </>
+                          )}
                         </div>
+
+                        {!stat.centerCollects && !stat.centerPaysCycle && !stat.startsLater && stat.totalPaid === 0 && stat.totalEarned > 0 && (
+                          <p className="text-[11px] text-red-600 bg-red-50 border border-red-100 rounded-lg px-2 py-1.5 leading-4">
+                            مفيش أي دفعة مسجّلة على اسمه. لو دفع فعلًا، سجّلها من زرار «تسجيل دفعة» تحت.
+                          </p>
+                        )}
 
                         {isFarouk && (
                           <div className="grid grid-cols-2 gap-2 text-center text-xs">
@@ -714,13 +886,7 @@ export default function CenterDetailPage() {
           sessions={groupSessions}
           students={students}
           sourceName={source.nameAr}
-          isFarouk={isFarouk}
-          selectedGroup={selectedGroup}
-          onSelectGroup={(grp) => setSelectedGroup(grp)}
-          onAdd={(grp) => {
-            setSessionTargetGroup(grp || (selectedGroup !== 'all' ? selectedGroup : (isFarouk ? FAROUK_GROUPS[0] : undefined)));
-            setShowAddGroupSession(true);
-          }}
+          onAdd={() => setShowAddGroupSession(true)}
           onDelete={(id) => { db.deleteCenterGroupSession(id); handleMutation(); }}
         />
       )}
@@ -744,7 +910,16 @@ export default function CenterDetailPage() {
       {editStudentId && <EditStudentModal studentId={editStudentId} onClose={() => { setEditStudentId(null); handleMutation(); }} isFarouk={isFarouk} />}
       {payStudentId && <PaymentModal studentId={payStudentId} centerId={centerId} isFarouk={isFarouk} wallets={wallets} onClose={() => { setPayStudentId(null); handleMutation(); }} />}
       {sessionStudentId && <SessionModal studentId={sessionStudentId} centerId={centerId} source={source} onClose={() => { setSessionStudentId(null); handleMutation(); }} />}
-      {showSettlement && <SettlementModal centerId={centerId} sourceName={source.nameAr} wallets={wallets} onClose={() => { setShowSettlement(false); handleMutation(); }} />}
+      {showSettlement && (
+        <SettlementModal
+          centerId={centerId}
+          sourceName={source.nameAr}
+          wallets={wallets}
+          initialAmount={isCenterPays ? cycleValue.share : undefined}
+          onSaved={isCenterPays ? () => db.setCycleCollected(centerId, cycleStats.cycleNumber, true) : undefined}
+          onClose={() => { setShowSettlement(false); handleMutation(); }}
+        />
+      )}
       {showPayRental && <PayRentalModal source={source} wallets={wallets} onClose={() => { setShowPayRental(false); handleMutation(); }} />}
       {showAddGroupSession && (
         <AddGroupSessionModal
@@ -753,13 +928,7 @@ export default function CenterDetailPage() {
           existingSessions={groupSessions}
           source={source}
           wallets={wallets}
-          isFarouk={isFarouk}
-          initialGroup={sessionTargetGroup || (selectedGroup !== 'all' ? selectedGroup : (isFarouk ? FAROUK_GROUPS[0] : undefined))}
-          onClose={() => {
-            setShowAddGroupSession(false);
-            setSessionTargetGroup(undefined);
-            handleMutation();
-          }}
+          onClose={() => { setShowAddGroupSession(false); handleMutation(); }}
         />
       )}
     </div>
@@ -1099,11 +1268,14 @@ function ReportsSection({ studentStats, students, sessions, summary, isFarouk, i
 
 // ============== Add Student Modal ==============
 function AddStudentModal({ centerId, onClose, isFarouk }: { centerId: string; onClose: () => void; isFarouk: boolean }) {
+  const isCycleCenter = db.getIncomeSources().find(s => s.id === centerId)?.type === 'center_pays';
+  const currentCycle = db.getCenterCycleStats(centerId).cycleNumber;
   const [name, setName] = useState('');
   const [group, setGroup] = useState(isFarouk ? FAROUK_GROUPS[0] : '');
   const [subject, setSubject] = useState('');
   const [billingType, setBillingType] = useState<'per_lesson' | 'monthly' | 'agreed'>('per_lesson');
   const [rate, setRate] = useState('');
+  const [startCycle, setStartCycle] = useState(String(currentCycle));
 
   const handleSave = () => {
     if (!name) return;
@@ -1114,6 +1286,7 @@ function AddStudentModal({ centerId, onClose, isFarouk }: { centerId: string; on
       ratePerLesson: billingType === 'per_lesson' ? rateNum : undefined,
       monthlyRate: billingType === 'monthly' ? rateNum : undefined,
       agreedAmount: billingType === 'agreed' ? rateNum : undefined,
+      startCycle: isCycleCenter ? Math.max(1, parseInt(startCycle) || 1) : undefined,
       isActive: true,
     });
     onClose();
@@ -1199,6 +1372,17 @@ function AddStudentModal({ centerId, onClose, isFarouk }: { centerId: string; on
             className="w-full p-3 border border-gray-200 rounded-xl text-lg font-bold text-center outline-none focus:ring-2 focus:ring-indigo-500" />
         </div>
 
+        {isCycleCenter && (
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">يبدأ من الدورة رقم</label>
+            <input type="number" min={1} value={startCycle} onChange={e => setStartCycle(e.target.value)}
+              className="w-full p-3 border border-gray-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-indigo-500" />
+            <p className="text-[11px] text-gray-400 mt-1 leading-4">
+              الدورة الحالية #{currentCycle}. الطالب اللي هيبدأ الشهر الجاي خلّيها {currentCycle + 1} عشان ميدخلش في حساب الدورة الحالية.
+            </p>
+          </div>
+        )}
+
         <button onClick={handleSave} disabled={!name}
           className="w-full bg-indigo-600 hover:bg-indigo-700 text-white py-4 rounded-xl font-bold disabled:opacity-50 active:scale-[0.98] shadow">حفظ الطالب</button>
       </div>
@@ -1213,6 +1397,7 @@ function EditStudentModal({ studentId, onClose, isFarouk }: { studentId: string;
   const [group, setGroup] = useState('');
   const [subject, setSubject] = useState('');
   const [rate, setRate] = useState('');
+  const [startCycle, setStartCycle] = useState('1');
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   useEffect(() => {
@@ -1224,10 +1409,13 @@ function EditStudentModal({ studentId, onClose, isFarouk }: { studentId: string;
       setGroup(st.group || '');
       setSubject(st.subject || '');
       setRate((st.ratePerLesson || st.monthlyRate || st.agreedAmount || 0).toString());
+      setStartCycle(String(st.startCycle ?? 1));
     }
   }, [studentId]);
 
   if (!student) return null;
+  const isCycleCenter = db.getIncomeSources().find(s => s.id === student.centerId)?.type === 'center_pays';
+  const currentCycle = db.getCenterCycleStats(student.centerId).cycleNumber;
 
   const handleUpdate = () => {
     const rateNum = parseFloat(rate) || 0;
@@ -1238,6 +1426,7 @@ function EditStudentModal({ studentId, onClose, isFarouk }: { studentId: string;
       ratePerLesson: student.billingType === 'per_lesson' ? rateNum : undefined,
       monthlyRate: student.billingType === 'monthly' ? rateNum : undefined,
       agreedAmount: student.billingType === 'agreed' ? rateNum : undefined,
+      startCycle: isCycleCenter ? Math.max(1, parseInt(startCycle) || 1) : undefined,
     });
     onClose();
   };
@@ -1308,6 +1497,17 @@ function EditStudentModal({ studentId, onClose, isFarouk }: { studentId: string;
           <input type="number" value={rate} onChange={e => setRate(e.target.value)}
             className="w-full p-2.5 border border-gray-200 rounded-xl text-sm outline-none font-bold" />
         </div>
+
+        {isCycleCenter && (
+          <div>
+            <label className="block text-xs font-medium text-gray-700 mb-1">يبدأ من الدورة رقم</label>
+            <input type="number" min={1} value={startCycle} onChange={e => setStartCycle(e.target.value)}
+              className="w-full p-2.5 border border-gray-200 rounded-xl text-sm outline-none font-bold" />
+            <p className="text-[11px] text-gray-400 mt-1 leading-4">
+              الدورة الحالية #{currentCycle}. خلّيها {currentCycle + 1} لو الطالب هيبدأ الشهر الجاي.
+            </p>
+          </div>
+        )}
 
         <button onClick={handleUpdate} className="w-full bg-indigo-600 text-white py-3 rounded-xl font-bold text-xs active:scale-[0.98]">
           حفظ التعديلات
@@ -1535,13 +1735,14 @@ function SessionModal({ studentId, centerId, source, onClose }: {
 }
 
 // ============== Settlement Modal ==============
-function SettlementModal({ centerId, sourceName, wallets, onClose }: {
+function SettlementModal({ centerId, sourceName, wallets, onClose, initialAmount, onSaved }: {
   centerId: string; sourceName: string; wallets: Wallet[]; onClose: () => void;
+  initialAmount?: number; onSaved?: () => void;
 }) {
   const isCenterPaysCenter = db.getIncomeSources().find(s => s.id === centerId)?.type === 'center_pays';
   const balance = db.getCenterSettlementSummary(centerId);
   const remaining = isCenterPaysCenter ? Math.max(0, balance.remaining) : balance.remaining;
-  const [amount, setAmount] = useState(() => String(Math.round(remaining * 100) / 100));
+  const [amount, setAmount] = useState(() => String(initialAmount ?? Math.round(remaining * 100) / 100));
   const [walletId, setWalletId] = useState('wallet_cash');
   const [date, setDate] = useState(getToday());
   const [notes, setNotes] = useState('');
@@ -1550,6 +1751,7 @@ function SettlementModal({ centerId, sourceName, wallets, onClose }: {
     const amt = parseFloat(amount);
     if (!amt) return;
     db.addCenterSettlement({ centerId, date, amount: amt, walletId, notes: notes || undefined });
+    onSaved?.();
     onClose();
   };
 
@@ -1610,90 +1812,44 @@ function GroupSessionsSection({
   sessions,
   students,
   sourceName,
-  isFarouk,
-  selectedGroup,
-  onSelectGroup,
   onAdd,
   onDelete,
 }: {
   sessions: CenterGroupSession[];
   students: CenterStudent[];
   sourceName: string;
-  isFarouk?: boolean;
-  selectedGroup?: string;
-  onSelectGroup?: (grp: string) => void;
-  onAdd: (group?: string) => void;
+  onAdd: () => void;
   onDelete: (id: string) => void;
 }) {
-  const activeGroup = (isFarouk && selectedGroup && selectedGroup !== 'all') ? selectedGroup : undefined;
-  const filteredSessions = activeGroup ? sessions.filter(s => s.groupName === activeGroup) : sessions;
-  const latestSessionNumber = filteredSessions.length > 0 ? filteredSessions[0].sessionNumber : 0;
-  const nextSessionNumber = filteredSessions.length > 0
-    ? Math.max(...filteredSessions.map(s => s.sessionNumber)) + 1
-    : 1;
-
   return (
     <div className="space-y-4">
-      {/* Al Farouk Group Filter Tabs */}
-      {isFarouk && (
-        <div className="flex gap-1.5 overflow-x-auto hide-scrollbar pb-1">
-          <button
-            type="button"
-            onClick={() => onSelectGroup?.('all')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${
-              !activeGroup ? 'bg-indigo-600 text-white shadow-sm' : 'bg-white text-gray-600 border border-gray-200'
-            }`}
-          >
-            كل المجموعات ({sessions.length})
-          </button>
-          {FAROUK_GROUPS.map(grp => {
-            const count = sessions.filter(s => s.groupName === grp).length;
-            const isSel = activeGroup === grp;
-            return (
-              <button
-                key={grp}
-                type="button"
-                onClick={() => onSelectGroup?.(grp)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${
-                  isSel ? 'bg-indigo-600 text-white shadow-sm' : 'bg-white text-gray-600 border border-gray-200'
-                }`}
-              >
-                {grp} ({count})
-              </button>
-            );
-          })}
-        </div>
-      )}
-
       {/* Session Quick Overview Header */}
       <div className="bg-gradient-to-r from-purple-800 to-indigo-900 rounded-2xl p-4 text-white shadow-sm space-y-2">
         <div className="flex justify-between items-center">
           <div>
-            <h3 className="font-extrabold text-base">
-              {activeGroup ? `حصص مجموعة: ${activeGroup}` : `سجل وجدول حصص ${sourceName}`}
-            </h3>
+            <h3 className="font-extrabold text-base">سجل وجدول حصص {sourceName}</h3>
             <p className="text-xs text-purple-200 mt-0.5">
-              {filteredSessions.length > 0 ? `تم إعطاء ${filteredSessions.length} حصص` : 'لا توجد حصص مسجلة بعد'}
+              {sessions.length > 0 ? `تم إعطاء ${sessions.length} حصص حتى الآن` : 'لا توجد حصص مسجلة بعد'}
             </p>
           </div>
           <button
-            onClick={() => onAdd(activeGroup)}
+            onClick={onAdd}
             className="bg-emerald-500 hover:bg-emerald-600 text-white px-3.5 py-2 rounded-xl text-xs font-bold active:scale-95 shadow transition-all flex items-center gap-1.5"
           >
-            <span>➕</span> {activeGroup ? `تسجيل حصة لـ ${activeGroup}` : 'تسجيل حصة جديدة'}
+            <span>➕</span> تسجيل حصة جديدة
           </button>
         </div>
 
-        {filteredSessions.length > 0 && (
+        {sessions.length > 0 && (
           <div className="grid grid-cols-2 gap-2 pt-2 border-t border-purple-700/60 text-center">
             <div className="bg-white/10 rounded-xl p-2">
               <p className="text-[10px] text-purple-200">احنا في الحصة الكام؟</p>
-              <p className="text-sm font-bold text-white">الحصة #{latestSessionNumber}</p>
+              <p className="text-sm font-bold text-white">الحصة #{sessions[0].sessionNumber}</p>
             </div>
             <div className="bg-white/10 rounded-xl p-2">
               <p className="text-[10px] text-purple-200">الحصة القادمة</p>
               <p className="text-sm font-bold text-amber-300">
-                الحصة #{nextSessionNumber}
+                الحصة #{Math.max(...sessions.map(s => s.sessionNumber)) + 1}
               </p>
             </div>
           </div>
@@ -1701,36 +1857,29 @@ function GroupSessionsSection({
       </div>
 
       {/* List of Sessions */}
-      {filteredSessions.length === 0 ? (
+      {sessions.length === 0 ? (
         <div className="text-center py-12 bg-white rounded-2xl border border-dashed border-gray-200 text-gray-400">
           <p className="text-4xl mb-2">📅</p>
-          <p className="font-medium text-sm">
-            {activeGroup ? `لم يتم تسجيل أي حصة لمجموعة ${activeGroup} حتى الآن` : 'لم يتم تسجيل أي حصة حتى الآن'}
-          </p>
+          <p className="font-medium text-sm">لم يتم تسجيل أي حصة حتى الآن</p>
           <button
-            onClick={() => onAdd(activeGroup)}
+            onClick={onAdd}
             className="mt-3 bg-purple-600 text-white px-4 py-2 rounded-xl text-xs font-bold"
           >
-            + تسجيل أول حصة {activeGroup ? `لـ ${activeGroup}` : ''}
+            + تسجيل أول حصة
           </button>
         </div>
       ) : (
         <div className="space-y-3">
-          {filteredSessions.map(ses => {
+          {sessions.map(ses => {
             const attendeeStudents = students.filter(s => ses.attendeeStudentIds.includes(s.id));
             return (
               <div key={ses.id} className="bg-white rounded-2xl p-4 shadow-sm border border-gray-100 space-y-2">
                 <div className="flex items-start justify-between">
                   <div>
-                    <div className="flex items-center gap-2 flex-wrap">
+                    <div className="flex items-center gap-2">
                       <span className="bg-purple-100 text-purple-800 text-xs px-2.5 py-1 rounded-lg font-extrabold">
                         الحصة رقم #{ses.sessionNumber}
                       </span>
-                      {ses.groupName && (
-                        <span className="bg-blue-100 text-blue-800 text-xs px-2.5 py-1 rounded-lg font-extrabold">
-                          🏷️ {ses.groupName}
-                        </span>
-                      )}
                       <span className="text-xs text-gray-500 font-medium">📅 {formatDate(ses.date)}</span>
                     </div>
                     {ses.topic && (
@@ -1739,7 +1888,7 @@ function GroupSessionsSection({
                   </div>
                   <button
                     onClick={() => {
-                      if (confirm(`هل أنت متأكد من حذف الحصة رقم #${ses.sessionNumber}${ses.groupName ? ` (${ses.groupName})` : ''}؟`)) {
+                      if (confirm(`هل أنت متأكد من حذف الحصة رقم #${ses.sessionNumber}؟`)) {
                         onDelete(ses.id);
                       }
                     }}
@@ -1797,8 +1946,6 @@ function AddGroupSessionModal({
   existingSessions,
   source,
   wallets,
-  isFarouk,
-  initialGroup,
   onClose,
 }: {
   centerId: string;
@@ -1806,44 +1953,21 @@ function AddGroupSessionModal({
   existingSessions: CenterGroupSession[];
   source: IncomeSource;
   wallets: Wallet[];
-  isFarouk?: boolean;
-  initialGroup?: string;
   onClose: () => void;
 }) {
-  const [selectedGroup, setSelectedGroup] = useState<string>(
-    initialGroup || (isFarouk ? FAROUK_GROUPS[0] : '')
-  );
-
-  const getGroupSessions = (grp?: string) =>
-    grp ? existingSessions.filter(s => s.groupName === grp) : existingSessions;
-
-  const getNextNumber = (grp?: string) => {
-    const list = getGroupSessions(grp);
-    return list.length > 0 ? Math.max(...list.map(s => s.sessionNumber)) + 1 : 1;
-  };
-
-  const getEligibleStudents = (grp?: string) =>
-    grp ? students.filter(s => s.group === grp) : students;
-
-  const [sessionNumber, setSessionNumber] = useState(String(getNextNumber(selectedGroup)));
-  const [date, setDate] = useState(getToday());
-  const [topic, setTopic] = useState('');
-  const [selectedStudentIds, setSelectedStudentIds] = useState<string[]>(
-    getEligibleStudents(selectedGroup).map(s => s.id)
-  );
-
-  const handleGroupChange = (grp: string) => {
-    setSelectedGroup(grp);
-    setSessionNumber(String(getNextNumber(grp)));
-    setSelectedStudentIds(getEligibleStudents(grp).map(s => s.id));
-  };
+  const nextNumber = existingSessions.length > 0 
+    ? Math.max(...existingSessions.map(s => s.sessionNumber)) + 1 
+    : 1;
 
   const hasRoomRental = centerId === 'src_4geeks' || Boolean(source?.roomRental && source.roomRental > 0);
+
+  const [sessionNumber, setSessionNumber] = useState(String(nextNumber));
+  const [date, setDate] = useState(getToday());
+  const [topic, setTopic] = useState('');
+  const [selectedStudentIds, setSelectedStudentIds] = useState<string[]>(students.map(s => s.id));
   const [deductRoomRental, setDeductRoomRental] = useState(hasRoomRental);
   const [rentalWalletId, setRentalWalletId] = useState('wallet_cash');
   const [notes, setNotes] = useState('');
-
-  const currentEligible = getEligibleStudents(selectedGroup);
 
   const toggleStudent = (id: string) => {
     setSelectedStudentIds(prev =>
@@ -1851,18 +1975,17 @@ function AddGroupSessionModal({
     );
   };
 
-  const selectAll = () => setSelectedStudentIds(currentEligible.map(s => s.id));
+  const selectAll = () => setSelectedStudentIds(students.map(s => s.id));
   const deselectAll = () => setSelectedStudentIds([]);
 
   const handleSave = () => {
-    const num = parseInt(sessionNumber) || getNextNumber(selectedGroup);
+    const num = parseInt(sessionNumber) || nextNumber;
     const roomRentalRate = source?.roomRental || (centerId === 'src_4geeks' ? 40 : 0);
     const rentalAmount = (hasRoomRental && deductRoomRental) ? roomRentalRate : undefined;
 
-    // 1. Add Group Session record with groupName
+    // 1. Add Group Session record
     db.addCenterGroupSession({
       centerId,
-      groupName: selectedGroup || undefined,
       sessionNumber: num,
       date,
       topic: topic || undefined,
@@ -1881,9 +2004,7 @@ function AddGroupSessionModal({
         date,
         amountEarned: rate,
         status: 'completed',
-        notes: selectedGroup
-          ? `حصة رقم #${num} لمجموعة ${selectedGroup}${topic ? ` (${topic})` : ''}`
-          : `حصة جماعية رقم #${num}${topic ? ` (${topic})` : ''}`,
+        notes: `حصة جماعية رقم #${num}${topic ? ` (${topic})` : ''}`,
       });
     });
 
@@ -1905,28 +2026,6 @@ function AddGroupSessionModal({
   return (
     <Modal isOpen={true} onClose={onClose} title={`📅 تسجيل حصة جديدة — ${source?.nameAr || 'السنتر'}`}>
       <div className="space-y-4">
-        {/* If Farouk, prominent group selector */}
-        {isFarouk && (
-          <div>
-            <label className="block text-xs font-bold text-gray-700 mb-1.5">اختر المجموعة المستهدفة *</label>
-            <div className="grid grid-cols-3 gap-1.5">
-              {FAROUK_GROUPS.map(grp => (
-                <button
-                  key={grp}
-                  type="button"
-                  onClick={() => handleGroupChange(grp)}
-                  className={`p-2.5 rounded-xl text-xs font-bold transition-all border text-center ${
-                    selectedGroup === grp
-                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
-                      : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'
-                  }`}
-                >
-                  {grp}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
         {/* Session Number & Date */}
         <div className="grid grid-cols-2 gap-3">
           <div>
@@ -1965,7 +2064,7 @@ function AddGroupSessionModal({
         <div>
           <div className="flex items-center justify-between mb-1.5">
             <label className="text-xs font-bold text-gray-700">
-              الطلبة الحاضرين ({selectedStudentIds.length} من {currentEligible.length})
+              الطلبة الحاضرين ({selectedStudentIds.length} من {students.length})
             </label>
             <div className="flex gap-2 text-[11px]">
               <button type="button" onClick={selectAll} className="text-purple-600 font-bold hover:underline">
@@ -1979,10 +2078,10 @@ function AddGroupSessionModal({
           </div>
 
           <div className="max-h-40 overflow-y-auto space-y-1.5 p-2 bg-gray-50 rounded-xl border border-gray-200">
-            {currentEligible.length === 0 ? (
-              <p className="text-xs text-gray-400 text-center py-2">لا يوجد طلبة مسجلين لهذه المجموعة بعد</p>
+            {students.length === 0 ? (
+              <p className="text-xs text-gray-400 text-center py-2">لا يوجد طلبة مسجلين بعد</p>
             ) : (
-              currentEligible.map(st => {
+              students.map(st => {
                 const isChecked = selectedStudentIds.includes(st.id);
                 return (
                   <label

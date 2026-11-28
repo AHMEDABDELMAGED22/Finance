@@ -108,6 +108,10 @@ export interface AppSettings {
   language: 'ar' | 'en';
   currency: string;
   lastBackup?: string;
+  /** Making charge + stamp added to one gold pound, in EGP. Defaults to 616 (77 x 8). */
+  goldPoundMaking?: number;
+  /** What a dealer refunds per gold pound on a sealed resale, in EGP. Defaults to 192 (24 x 8). */
+  goldPoundResaleRefund?: number;
 }
 
 // ==================== Center Student Management ====================
@@ -126,6 +130,8 @@ export interface CenterStudent {
   monthlyRate?: number;
   agreedAmount?: number;
   billingType: BillingType;
+  /** First 8-session cycle this student counts in, for centers that pay per cycle. Defaults to 1. */
+  startCycle?: number;
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
@@ -172,7 +178,6 @@ export interface CenterSettlement {
 export interface CenterGroupSession {
   id: string;
   centerId: string;
-  groupName?: string;
   sessionNumber: number;
   date: string;
   topic?: string;
@@ -194,3 +199,52 @@ export interface CenterCycleStats {
   totalSettled: number;
 }
 
+
+// ==================== Investments ====================
+
+export type HoldingKind = 'gold_pound' | 'gold_21' | 'gold_24' | 'gold_18' | 'usd' | 'custom';
+
+export interface Holding {
+  id: string;
+  kind: HoldingKind;
+  /** Display name, editable. Defaults to the kind's Arabic label. */
+  name: string;
+  quantity: number;
+  /** EGP paid per unit when it was bought. */
+  buyPricePerUnit: number;
+  buyDate?: string;
+  /** Current price per unit. Used only when kind is 'custom'. */
+  manualPricePerUnit?: number;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Market prices in EGP, fetched server-side from /api/rates. */
+export interface MarketRates {
+  /** What you get for 1 USD when you sell it. */
+  usdEgp: number | null;
+  /** Resale price of one gold pound (8 g of 21k). */
+  goldPound: number | null;
+  /** Resale price of one gram. */
+  gold21: number | null;
+  gold24: number | null;
+  gold18: number | null;
+  /** Where the numbers came from, for the "source" line in the UI. */
+  source: string;
+  updatedAt: string;
+}
+
+/** One cycle the center collected from a group and owes him a share of. */
+export interface CenterGroupCollection {
+  id: string;
+  centerId: string;
+  group: string;
+  date: string;
+  /** What the students owed the center for that cycle. */
+  grossAmount: number;
+  /** His share of it, which the center pays him. */
+  myShare: number;
+  notes?: string;
+  createdAt: string;
+}

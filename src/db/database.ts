@@ -3,7 +3,8 @@ import {
   Wallet, IncomeSource, Student, Lesson, Transaction,
   ExpenseCategory, Obligation, AppSettings,
   WalletType, TransactionType,
-  CenterStudent, StudentSession, StudentPayment, CenterSettlement, CenterGroupSession, CenterCycleStats
+  CenterStudent, StudentSession, StudentPayment, CenterSettlement, CenterGroupSession, CenterCycleStats,
+  CenterGroupCollection, Holding
 } from './types';
 
 const STORAGE_KEYS = {
@@ -15,6 +16,7 @@ const STORAGE_KEYS = {
   expenseCategories: 'mmm_expense_categories',
   obligations: 'mmm_obligations',
   settings: 'mmm_settings',
+  holdings: 'mmm_holdings',
 } as const;
 
 function generateId(): string {
@@ -116,7 +118,7 @@ function getDefaultIncomeSources(): IncomeSource[] {
       isActive: true, createdAt: new Date().toISOString(),
     },
     {
-      id: 'src_roya', name: 'Roya Center', nameAr: 'سنتر رؤيا',
+      id: 'src_roya', name: 'Roya Center', nameAr: 'سنتر رؤية',
       type: 'center_pays', paymentSchedule: 'per_lesson',
       commissionRate: 25,
       isActive: true, createdAt: new Date().toISOString(),
@@ -402,26 +404,6 @@ export function getObligations(): Obligation[] {
     setStore(STORAGE_KEYS.obligations, defaults);
     return defaults;
   }
-
-  // Ensure 'الجمعية' is configured as an installment plan (10 installments, 2 paid, 8 remaining)
-  let changed = false;
-  obs.forEach(o => {
-    if (o.id === 'ob_association' || o.nameAr.includes('جمعية')) {
-      if (!o.installmentCount || o.paidInstallments === undefined) {
-        o.installmentCount = 10;
-        o.paidInstallments = 2;
-        o.installmentAmount = o.installmentAmount || 7000;
-        o.totalAmount = o.installmentCount * o.installmentAmount;
-        o.isRecurring = false;
-        changed = true;
-      }
-    }
-  });
-
-  if (changed) {
-    setStore(STORAGE_KEYS.obligations, obs);
-  }
-
   return obs;
 }
 
@@ -457,10 +439,9 @@ function getDefaultObligations(): Obligation[] {
   return [
     {
       id: 'ob_association', name: 'Monthly Association', nameAr: 'الجمعية الشهرية',
-      totalAmount: 70000, reservedAmount: 0,
+      totalAmount: 7000, reservedAmount: 0,
       dueDate: getNextDueDate(21),
-      isRecurring: false, recurringDay: 21,
-      installmentCount: 10, installmentAmount: 7000, paidInstallments: 2,
+      isRecurring: true, recurringDay: 21,
       status: 'active', createdAt: now, updatedAt: now,
     },
     {
@@ -591,6 +572,8 @@ const CENTER_KEYS = {
   settlements: 'mmm_center_settlements',
   groupSessions: 'mmm_center_group_sessions',
   cycleReady: 'mmm_center_cycle_ready',
+  cycleCollected: 'mmm_center_cycle_collected',
+  groupCollections: 'mmm_center_group_collections',
 } as const;
 
 export function getCenterStudents(centerId?: string): CenterStudent[] {
@@ -752,8 +735,12 @@ export function getCenterReceivable(centerId: string, paymentsIn?: StudentPaymen
   const src = getIncomeSources().find(s => s.id === centerId);
   const rate = src?.commissionRate ?? 0;
   if (src?.type === 'center_pays') {
-    const { readyEarned } = centerCycleSplit(centerId);
-    return Math.round(readyEarned * (100 - rate)) / 100;
+    // Every cycle the center has not paid for yet, at its full 8-session value.
+    const collected = getCollectedCycles(centerId);
+    const owed = getCenterCycleValues(centerId)
+      .filter(c => !collected.includes(c.cycleNumber))
+      .reduce((sum, c) => sum + c.earned, 0);
+    return Math.round(owed * (100 - rate)) / 100;
   }
   const payments = paymentsIn || getStore<StudentPayment>(CENTER_KEYS.payments);
   return payments
@@ -766,8 +753,13 @@ export function getCenterPending(centerId: string): number {
   const src = getIncomeSources().find(s => s.id === centerId);
   if (src?.type !== 'center_pays') return 0;
   const rate = src.commissionRate ?? 0;
-  const { pendingEarned } = centerCycleSplit(centerId);
-  return Math.round(pendingEarned * (100 - rate)) / 100;
+  const collected = getCollectedCycles(centerId);
+  const open = getCenterCycleValues(centerId).filter(c => !collected.includes(c.cycleNumber));
+  if (open.length === 0) return 0;
+  // Everything owed except the newest cycle, which the collection card shows on its own.
+  const newest = Math.max(...open.map(c => c.cycleNumber));
+  const backlog = open.filter(c => c.cycleNumber !== newest).reduce((sum, c) => sum + c.earned, 0);
+  return Math.round(backlog * (100 - rate)) / 100;
 }
 
 /** Cycles he flagged as "every student paid, the center owes me now". */
@@ -783,14 +775,32 @@ export function setCycleReady(centerId: string, cycleNumber: number, ready: bool
   setStore(CENTER_KEYS.cycleReady, rest);
 }
 
+/** Cycles the center has already paid him for (he collected the lump). */
+export function getCollectedCycles(centerId: string): number[] {
+  const all = getStore<{ centerId: string; cycleNumber: number }>(CENTER_KEYS.cycleCollected);
+  return all.filter(r => r.centerId === centerId).map(r => r.cycleNumber);
+}
+
+export function setCycleCollected(centerId: string, cycleNumber: number, collected: boolean): void {
+  const all = getStore<{ centerId: string; cycleNumber: number }>(CENTER_KEYS.cycleCollected);
+  const rest = all.filter(r => !(r.centerId === centerId && r.cycleNumber === cycleNumber));
+  if (collected) rest.push({ centerId, cycleNumber });
+  setStore(CENTER_KEYS.cycleCollected, rest);
+}
+
 /** Gross value of every 8-session cycle at this center, from the sessions he recorded. */
 export function getCenterCycleValues(centerId: string): { cycleNumber: number; sessions: number; earned: number }[] {
   const groupSessions = getCenterGroupSessions(centerId);
   const students = getCenterStudents(centerId);
   const byId = new Map(students.map(s => [s.id, s]));
   const src = getIncomeSources().find(s => s.id === centerId);
-  const perSession = (ids: string[]) =>
-    ids.reduce((sum, id) => sum + (byId.get(id)?.ratePerLesson ?? src?.ratePerLesson ?? 0), 0);
+  // A student's session rate; a monthly rate covers one 8-session cycle.
+  const rateOf = (st?: CenterStudent) => {
+    if (st?.ratePerLesson) return st.ratePerLesson;
+    if (st?.monthlyRate) return st.monthlyRate / 8;
+    return src?.ratePerLesson ?? 0;
+  };
+  const perSession = (ids: string[]) => ids.reduce((sum, id) => sum + rateOf(byId.get(id)), 0);
 
   const map = new Map<number, { cycleNumber: number; sessions: number; earned: number }>();
 
@@ -823,23 +833,29 @@ export function getCenterCycleValues(centerId: string): { cycleNumber: number; s
   // At a center that pays him, a cycle is worth the full 8 sessions: the center settles the
   // whole cycle once the students have paid, even if only part of it has been given yet.
   if (src?.type === 'center_pays') {
-    const activeIds = students.filter(s => s.isActive).map(s => s.id);
-    const fullCycle = 8 * perSession(activeIds);
-    return values.map(v => ({ ...v, earned: fullCycle }));
+    // Each cycle is worth 8 sessions for the students enrolled in it; a student who
+    // joins from a later cycle is not counted in the earlier ones.
+    return values.map(v => {
+      const ids = students.filter(s => s.isActive && (s.startCycle ?? 1) <= v.cycleNumber).map(s => s.id);
+      return { ...v, earned: 8 * perSession(ids) };
+    });
   }
 
   return values;
 }
 
-function centerCycleSplit(centerId: string): { readyEarned: number; pendingEarned: number } {
-  const ready = getReadyCycles(centerId);
-  let readyEarned = 0;
-  let pendingEarned = 0;
-  getCenterCycleValues(centerId).forEach(c => {
-    if (ready.includes(c.cycleNumber)) readyEarned += c.earned;
-    else pendingEarned += c.earned;
-  });
-  return { readyEarned, pendingEarned };
+/** One full cycle at a center that pays him: 8 sessions at the students' rate. */
+export function getCenterFullCycleValue(centerId: string, cycleNumber = 1): { perSession: number; gross: number; share: number; studentCount: number } {
+  const students = getCenterStudents(centerId).filter(s => s.isActive && (s.startCycle ?? 1) <= cycleNumber);
+  const src = getIncomeSources().find(s => s.id === centerId);
+  const rate = src?.commissionRate ?? 0;
+  const perSession = students.reduce((sum, st) => {
+    if (st.ratePerLesson) return sum + st.ratePerLesson;
+    if (st.monthlyRate) return sum + st.monthlyRate / 8;
+    return sum + (src?.ratePerLesson ?? 0);
+  }, 0);
+  const gross = 8 * perSession;
+  return { perSession, gross, share: Math.round(gross * (100 - rate)) / 100, studentCount: students.length };
 }
 
 export function computeCenterBalance(centerId: string, paymentsIn?: StudentPayment[], settlementsIn?: CenterSettlement[]): CenterBalance {
@@ -909,12 +925,9 @@ export function deleteCenterSettlement(id: string): void {
 
 // ==================== Center Group Sessions (4GEEKS & classes) ====================
 
-export function getCenterGroupSessions(centerId?: string, groupName?: string): CenterGroupSession[] {
+export function getCenterGroupSessions(centerId?: string): CenterGroupSession[] {
   const all = getStore<CenterGroupSession>(CENTER_KEYS.groupSessions);
-  let filtered = centerId ? all.filter(s => s.centerId === centerId) : all;
-  if (groupName && groupName !== 'all') {
-    filtered = filtered.filter(s => s.groupName === groupName);
-  }
+  const filtered = centerId ? all.filter(s => s.centerId === centerId) : all;
   return filtered.sort((a, b) => b.sessionNumber - a.sessionNumber || new Date(b.date).getTime() - new Date(a.date).getTime());
 }
 
@@ -998,6 +1011,11 @@ export function reconcilePaymentsAndSettlements(): void {
       src.commissionRate = defaultRates[src.id];
       sourcesModified = true;
     }
+    // The center's name was spelled wrong in the seed; correct data created before the fix.
+    if (src.id === 'src_roya' && src.nameAr === 'سنتر رؤيا') {
+      src.nameAr = 'سنتر رؤية';
+      sourcesModified = true;
+    }
   });
   if (sourcesModified) setStore(STORAGE_KEYS.incomeSources, sources);
 
@@ -1071,7 +1089,7 @@ export function reconcilePaymentsAndSettlements(): void {
 
 export function exportAllData(): string {
   const data = {
-    version: 2,
+    version: 3,
     exportedAt: new Date().toISOString(),
     wallets: getWallets(),
     incomeSources: getIncomeSources(),
@@ -1086,6 +1104,9 @@ export function exportAllData(): string {
     studentPayments: getStudentPayments(),
     centerSettlements: getCenterSettlements(),
     centerGroupSessions: getCenterGroupSessions(),
+    holdings: getHoldings(),
+    groupCollections: getGroupCollections(),
+    collectedCycles: getStore<{ centerId: string; cycleNumber: number }>(CENTER_KEYS.cycleCollected),
   };
   return JSON.stringify(data, null, 2);
 }
@@ -1107,6 +1128,9 @@ export function importAllData(jsonString: string): boolean {
     if (data.studentPayments) setStore('mmm_student_payments', data.studentPayments);
     if (data.centerSettlements) setStore('mmm_center_settlements', data.centerSettlements);
     if (data.centerGroupSessions) setStore('mmm_center_group_sessions', data.centerGroupSessions);
+    if (data.holdings) setStore(STORAGE_KEYS.holdings, data.holdings);
+    if (data.groupCollections) setStore(CENTER_KEYS.groupCollections, data.groupCollections);
+    if (data.collectedCycles) setStore(CENTER_KEYS.cycleCollected, data.collectedCycles);
     return true;
   } catch (e) {
     console.error('Import failed:', e);
@@ -1114,3 +1138,57 @@ export function importAllData(jsonString: string): boolean {
   }
 }
 
+
+// ==================== Investments ====================
+
+export function getHoldings(): Holding[] {
+  return getStore<Holding>(STORAGE_KEYS.holdings);
+}
+
+export function addHolding(holding: Omit<Holding, 'id' | 'createdAt' | 'updatedAt'>): Holding {
+  const holdings = getHoldings();
+  const now = new Date().toISOString();
+  const item: Holding = { ...holding, id: generateId(), createdAt: now, updatedAt: now };
+  holdings.push(item);
+  setStore(STORAGE_KEYS.holdings, holdings);
+  return item;
+}
+
+export function updateHolding(id: string, updates: Partial<Holding>): void {
+  const holdings = getHoldings();
+  const idx = holdings.findIndex(h => h.id === id);
+  if (idx === -1) return;
+  const current = holdings[idx];
+  holdings[idx] = {
+    ...current,
+    ...updates,
+    id: current.id,
+    createdAt: current.createdAt,
+    updatedAt: new Date().toISOString(),
+  };
+  setStore(STORAGE_KEYS.holdings, holdings);
+}
+
+export function deleteHolding(id: string): void {
+  setStore(STORAGE_KEYS.holdings, getHoldings().filter(h => h.id !== id));
+}
+
+// ==================== Group cycles the center collected ====================
+
+export function getGroupCollections(centerId?: string): CenterGroupCollection[] {
+  const all = getStore<CenterGroupCollection>(CENTER_KEYS.groupCollections);
+  const list = centerId ? all.filter(c => c.centerId === centerId) : all;
+  return list.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+}
+
+export function addGroupCollection(collection: Omit<CenterGroupCollection, 'id' | 'createdAt'>): CenterGroupCollection {
+  const all = getStore<CenterGroupCollection>(CENTER_KEYS.groupCollections);
+  const item: CenterGroupCollection = { ...collection, id: generateId(), createdAt: new Date().toISOString() };
+  all.push(item);
+  setStore(CENTER_KEYS.groupCollections, all);
+  return item;
+}
+
+export function deleteGroupCollection(id: string): void {
+  setStore(CENTER_KEYS.groupCollections, getStore<CenterGroupCollection>(CENTER_KEYS.groupCollections).filter(c => c.id !== id));
+}
