@@ -10,6 +10,8 @@ interface Props {
   onAddSession?: () => void;
   onSettle?: () => void;
   centerName?: string;
+  /** True when nothing is outstanding for this center and at least one settlement was recorded. */
+  settled?: boolean;
 }
 
 export default function CenterSessionMeter({
@@ -18,6 +20,7 @@ export default function CenterSessionMeter({
   onAddSession,
   onSettle,
   centerName,
+  settled = false,
 }: Props) {
   const {
     totalSessions,
@@ -115,6 +118,14 @@ export default function CenterSessionMeter({
           </button>
         )}
       </div>
+
+      {/* Settled state for the current period */}
+      {settled && (
+        <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-2.5 flex items-center justify-between text-xs">
+          <span className="text-emerald-800 font-bold">✓ تمت تسوية حساب هذا السنتر</span>
+          <span className="text-[11px] text-emerald-700">إجمالي ما استلمته: {formatCurrency(stats.totalSettled)}</span>
+        </div>
+      )}
 
       {/* 8-step Interactive Visual Meter */}
       <div className="grid grid-cols-8 gap-1.5 pt-1">
@@ -217,3 +228,4 @@ export default function CenterSessionMeter({
     </div>
   );
 }
+

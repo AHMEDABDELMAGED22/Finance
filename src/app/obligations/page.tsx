@@ -10,6 +10,7 @@ export default function ObligationsPage() {
   const [showAddModal, setShowAddModal] = useState(false);
   const [reserveId, setReserveId] = useState<string | null>(null);
   const [editId, setEditId] = useState<string | null>(null);
+  const [payInstallmentId, setPayInstallmentId] = useState<string | null>(null);
 
   const activeObs = app.obligations.filter(o => o.status === 'active');
   const completedObs = app.obligations.filter(o => o.status === 'completed');
@@ -23,7 +24,7 @@ export default function ObligationsPage() {
     if (!ob) return;
     app.updateObligation(id, { status: 'completed', reservedAmount: 0 });
     // If recurring, create next month's
-    if (ob.isRecurring && ob.recurringDay) {
+    if (ob.isRecurring && ob.recurringDay && !ob.installmentCount) {
       const now = new Date();
       const nextDate = new Date(now.getFullYear(), now.getMonth() + 1, ob.recurringDay);
       app.addObligation({
@@ -78,7 +79,12 @@ export default function ObligationsPage() {
         <div className="space-y-3">
           {activeObs.map(ob => {
             const days = getDaysUntil(ob.dueDate);
-            const progress = ob.totalAmount > 0 ? (ob.reservedAmount / ob.totalAmount) * 100 : 0;
+            const totalInst = ob.installmentCount || 0;
+            const paidInst = ob.paidInstallments || 0;
+            const isInstallment = totalInst > 0 && !!ob.installmentAmount;
+            const progress = isInstallment
+              ? (paidInst / totalInst) * 100
+              : (ob.totalAmount > 0 ? (ob.reservedAmount / ob.totalAmount) * 100 : 0);
             const isUrgent = days <= 7 && days >= 0;
             const isOverdue = days < 0;
             const isFullyReserved = ob.reservedAmount >= ob.totalAmount;
@@ -95,7 +101,8 @@ export default function ObligationsPage() {
                   <div>
                     <div className="flex items-center gap-2">
                       <p className="font-bold text-gray-800">{ob.nameAr}</p>
-                      {ob.isRecurring && <span className="text-xs bg-blue-100 text-blue-700 px-2 py-0.5 rounded-full">🔄 شهري</span>}
+                      {isInstallment && <span className="text-xs bg-purple-100 text-purple-700 px-2 py-0.5 rounded-full">🧾 أقساط</span>}
+                      {ob.isRecurring && !isInstallment && <span className="text-xs bg-blue-100 text-blue-700 px-2 py-0.5 rounded-full">🔄 شهري</span>}
                     </div>
                     <p className={`text-xs mt-0.5 ${isOverdue ? 'text-red-600 font-medium' : isUrgent ? 'text-amber-600' : 'text-gray-500'}`}>
                       {isOverdue ? `⚠️ متأخر ${Math.abs(days)} يوم` :
@@ -113,13 +120,28 @@ export default function ObligationsPage() {
                       style={{ width: `${Math.min(progress, 100)}%` }} />
                   </div>
                   <div className="flex justify-between mt-1">
-                    <p className="text-xs text-gray-500">محجوز: {formatCurrency(ob.reservedAmount)}</p>
-                    <p className="text-xs text-gray-500">باقي: {formatCurrency(Math.max(0, ob.totalAmount - ob.reservedAmount))}</p>
+                    {isInstallment ? (
+                      <>
+                        <p className="text-xs text-gray-500">مدفوع: {paidInst} من {totalInst} أقساط</p>
+                        <p className="text-xs text-gray-500">باقي: {totalInst - paidInst} أقساط ({formatCurrency(Math.max(0, (totalInst - paidInst) * (ob.installmentAmount || 0)))})</p>
+                      </>
+                    ) : (
+                      <>
+                        <p className="text-xs text-gray-500">محجوز: {formatCurrency(ob.reservedAmount)}</p>
+                        <p className="text-xs text-gray-500">باقي: {formatCurrency(Math.max(0, ob.totalAmount - ob.reservedAmount))}</p>
+                      </>
+                    )}
                   </div>
                 </div>
 
                 {/* Actions */}
                 <div className="flex gap-2">
+                  {isInstallment && (
+                    <button onClick={() => setPayInstallmentId(ob.id)}
+                      className="flex-1 bg-emerald-50 text-emerald-700 py-2.5 rounded-xl text-sm font-medium hover:bg-emerald-100 active:scale-[0.98]">
+                      💸 دفع قسط
+                    </button>
+                  )}
                   <button onClick={() => setReserveId(ob.id)}
                     className="flex-1 bg-blue-50 text-blue-700 py-2.5 rounded-xl text-sm font-medium hover:bg-blue-100 active:scale-[0.98]">
                     🔒 حجز مبلغ
@@ -160,6 +182,7 @@ export default function ObligationsPage() {
       <AddObligationModal isOpen={showAddModal} onClose={() => setShowAddModal(false)} />
       {reserveId && <ReserveModal obligationId={reserveId} onClose={() => setReserveId(null)} />}
       {editId && <EditObligationModal obligationId={editId} onClose={() => setEditId(null)} />}
+      {payInstallmentId && <PayInstallmentModal obligationId={payInstallmentId} onClose={() => setPayInstallmentId(null)} />}
     </div>
   );
 }
@@ -171,18 +194,32 @@ function AddObligationModal({ isOpen, onClose }: { isOpen: boolean; onClose: () 
   const [dueDate, setDueDate] = useState('');
   const [isRecurring, setIsRecurring] = useState(false);
   const [recurringDay, setRecurringDay] = useState('');
+  const [isInstallment, setIsInstallment] = useState(false);
+  const [installmentCount, setInstallmentCount] = useState('');
+  const [installmentAmount, setInstallmentAmount] = useState('');
   const [notes, setNotes] = useState('');
 
+  const instCount = parseInt(installmentCount) || 0;
+  const instAmount = parseFloat(installmentAmount) || 0;
+  const computedTotal = isInstallment ? instCount * instAmount : parseFloat(amount) || 0;
+
   const handleSave = () => {
-    const amt = parseFloat(amount);
-    if (!nameAr || !amt || !dueDate) return;
+    if (!nameAr || !dueDate || computedTotal <= 0) return;
     app.addObligation({
-      name: nameAr, nameAr, totalAmount: amt, reservedAmount: 0,
-      dueDate, isRecurring, recurringDay: parseInt(recurringDay) || undefined,
+      name: nameAr, nameAr,
+      totalAmount: computedTotal,
+      reservedAmount: 0,
+      dueDate,
+      isRecurring: isInstallment ? false : isRecurring,
+      recurringDay: parseInt(recurringDay) || undefined,
+      installmentCount: isInstallment ? instCount : undefined,
+      installmentAmount: isInstallment ? instAmount : undefined,
+      paidInstallments: isInstallment ? 0 : undefined,
       status: 'active', notes,
     });
     setNameAr(''); setAmount(''); setDueDate(''); setIsRecurring(false);
-    setRecurringDay(''); setNotes('');
+    setRecurringDay(''); setNotes(''); setIsInstallment(false);
+    setInstallmentCount(''); setInstallmentAmount('');
     onClose();
   };
 
@@ -194,16 +231,42 @@ function AddObligationModal({ isOpen, onClose }: { isOpen: boolean; onClose: () 
           <input type="text" value={nameAr} onChange={e => setNameAr(e.target.value)} placeholder="مثال: الجمعية الشهرية"
             className="w-full p-3 border border-gray-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-emerald-500" />
         </div>
-        <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">المبلغ (ج.م) *</label>
-          <input type="number" value={amount} onChange={e => setAmount(e.target.value)} placeholder="0"
-            className="w-full p-3 border border-gray-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-emerald-500 text-xl font-bold text-center" />
+        <div className="flex items-center gap-3">
+          <button onClick={() => setIsInstallment(!isInstallment)}
+            className={`w-12 h-7 rounded-full transition-colors relative ${isInstallment ? 'bg-purple-500' : 'bg-gray-300'}`}>
+            <span className={`absolute top-0.5 w-6 h-6 bg-white rounded-full shadow transition-all ${isInstallment ? 'left-5' : 'left-0.5'}`} />
+          </button>
+          <span className="text-sm text-gray-700">التزام بالأقساط (جمعية / تقسيط)</span>
         </div>
+        {isInstallment ? (
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">عدد الأقساط *</label>
+              <input type="number" value={installmentCount} onChange={e => setInstallmentCount(e.target.value)} placeholder="10"
+                className="w-full p-3 border border-gray-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-emerald-500 text-center font-bold" />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">قيمة القسط *</label>
+              <input type="number" value={installmentAmount} onChange={e => setInstallmentAmount(e.target.value)} placeholder="0"
+                className="w-full p-3 border border-gray-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-emerald-500 text-center font-bold" />
+            </div>
+            <div className="col-span-2 text-center text-xs text-gray-500">
+              الإجمالي: <span className="font-bold text-gray-700">{formatCurrency(computedTotal)}</span>
+            </div>
+          </div>
+        ) : (
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">المبلغ (ج.م) *</label>
+            <input type="number" value={amount} onChange={e => setAmount(e.target.value)} placeholder="0"
+              className="w-full p-3 border border-gray-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-emerald-500 text-xl font-bold text-center" />
+          </div>
+        )}
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-1">تاريخ الاستحقاق *</label>
           <input type="date" value={dueDate} onChange={e => setDueDate(e.target.value)}
             className="w-full p-3 border border-gray-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-emerald-500" />
         </div>
+        {!isInstallment && (
         <div className="flex items-center gap-3">
           <button onClick={() => setIsRecurring(!isRecurring)}
             className={`w-12 h-7 rounded-full transition-colors relative ${isRecurring ? 'bg-emerald-500' : 'bg-gray-300'}`}>
@@ -211,7 +274,8 @@ function AddObligationModal({ isOpen, onClose }: { isOpen: boolean; onClose: () 
           </button>
           <span className="text-sm text-gray-700">التزام شهري متكرر</span>
         </div>
-        {isRecurring && (
+        )}
+        {isRecurring && !isInstallment && (
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">يوم الاستحقاق الشهري</label>
             <input type="number" min="1" max="31" value={recurringDay} onChange={e => setRecurringDay(e.target.value)} placeholder="21"
@@ -223,7 +287,7 @@ function AddObligationModal({ isOpen, onClose }: { isOpen: boolean; onClose: () 
           <input type="text" value={notes} onChange={e => setNotes(e.target.value)}
             className="w-full p-3 border border-gray-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-emerald-500" />
         </div>
-        <button onClick={handleSave} disabled={!nameAr || !amount || !dueDate}
+        <button onClick={handleSave} disabled={!nameAr || !dueDate || computedTotal <= 0}
           className="w-full bg-emerald-600 text-white py-4 rounded-xl font-bold disabled:opacity-50 active:scale-[0.98]">
           حفظ الالتزام
         </button>
@@ -339,6 +403,72 @@ function EditObligationModal({ obligationId, onClose }: { obligationId: string; 
         <button onClick={handleDelete}
           className={`w-full py-3 rounded-xl font-bold text-base transition-all ${confirmDelete ? 'bg-red-600 text-white' : 'bg-red-50 text-red-600 border border-red-200'}`}>
           {confirmDelete ? 'تأكيد الحذف' : '🗑️ حذف الالتزام'}
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+
+function PayInstallmentModal({ obligationId, onClose }: { obligationId: string; onClose: () => void }) {
+  const app = useApp();
+  const ob = app.obligations.find(o => o.id === obligationId);
+  const [amount, setAmount] = useState(ob?.installmentAmount ? String(ob.installmentAmount) : '');
+  const [walletId, setWalletId] = useState(app.wallets[0]?.id || 'wallet_cash');
+  const [date, setDate] = useState(getToday());
+
+  if (!ob) return null;
+
+  const totalInst = ob.installmentCount || 0;
+  const paidInst = ob.paidInstallments || 0;
+  const left = Math.max(0, totalInst - paidInst);
+
+  const handleSave = () => {
+    const amt = parseFloat(amount);
+    if (!amt || amt <= 0) return;
+    const newPaid = paidInst + 1;
+    app.addExpense(amt, 'أخرى', walletId, date, `قسط ${newPaid} من ${totalInst} — ${ob.nameAr}`);
+    const nextDue = new Date(ob.dueDate);
+    nextDue.setMonth(nextDue.getMonth() + 1);
+    app.updateObligation(ob.id, {
+      paidInstallments: newPaid,
+      reservedAmount: Math.max(0, ob.reservedAmount - amt),
+      dueDate: nextDue.toISOString().split('T')[0],
+      status: newPaid >= totalInst ? 'completed' : 'active',
+    });
+    onClose();
+  };
+
+  return (
+    <Modal isOpen={true} onClose={onClose} title={`دفع قسط — ${ob.nameAr}`}>
+      <div className="space-y-4">
+        <div className="bg-purple-50 rounded-xl p-3 border border-purple-100 text-xs text-purple-800">
+          مدفوع {paidInst} من {totalInst} • باقي {left} أقساط
+        </div>
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1">قيمة القسط (ج.م)</label>
+          <input type="number" value={amount} onChange={e => setAmount(e.target.value)}
+            className="w-full p-4 border border-gray-200 rounded-xl text-2xl font-bold text-center outline-none focus:ring-2 focus:ring-emerald-500" />
+        </div>
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1">من محفظة</label>
+          <div className="grid grid-cols-3 gap-2">
+            {app.wallets.map(w => (
+              <button key={w.id} onClick={() => setWalletId(w.id)}
+                className={`p-2.5 rounded-xl text-center text-xs font-bold ${walletId === w.id ? 'bg-emerald-600 text-white' : 'bg-gray-100 text-gray-600'}`}>
+                {w.name}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1">تاريخ الدفع</label>
+          <input type="date" value={date} onChange={e => setDate(e.target.value)}
+            className="w-full p-3 border border-gray-200 rounded-xl text-sm outline-none" />
+        </div>
+        <button onClick={handleSave} disabled={!amount || parseFloat(amount) <= 0}
+          className="w-full bg-emerald-600 text-white py-4 rounded-xl font-bold disabled:opacity-50 active:scale-[0.98]">
+          تسجيل دفع القسط
         </button>
       </div>
     </Modal>

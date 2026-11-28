@@ -106,21 +106,25 @@ function getDefaultIncomeSources(): IncomeSource[] {
     {
       id: 'src_farouk', name: 'Al Farouk Center', nameAr: 'سنتر الفاروق',
       type: 'center_student_pays', paymentSchedule: 'per_lesson',
+      commissionRate: 20,
       isActive: true, createdAt: new Date().toISOString(),
     },
     {
       id: 'src_manara', name: 'Al Manara Center', nameAr: 'سنتر المنارة',
       type: 'center_pays', paymentSchedule: 'per_lesson',
+      commissionRate: 25,
       isActive: true, createdAt: new Date().toISOString(),
     },
     {
       id: 'src_roya', name: 'Roya Center', nameAr: 'سنتر رؤيا',
       type: 'center_pays', paymentSchedule: 'per_lesson',
+      commissionRate: 25,
       isActive: true, createdAt: new Date().toISOString(),
     },
     {
       id: 'src_4geeks', name: '4GEEKS', nameAr: '4GEEKS',
       type: 'self_collect', paymentSchedule: 'per_lesson',
+      commissionRate: 0,
       roomRental: 40,
       isActive: true, createdAt: new Date().toISOString(),
     },
@@ -491,17 +495,16 @@ export function getTotalReserved(): number {
 export function getOwedToCenters(): number {
   if (typeof window === 'undefined') return 0;
   const payments = getStore<StudentPayment>(CENTER_KEYS.payments);
-  // Total center shares collected by tutor directly
-  const totalCenterShareCollected = payments
-    .filter(p => p.receivedBy === 'me' && p.centerShare && p.centerShare > 0)
-    .reduce((sum, p) => sum + (p.centerShare || 0), 0);
-
-  // Minus any expenses paid to center
-  const centerPayouts = getTransactions()
-    .filter(t => t.type === 'expense' && (t.category === 'نصيب السنتر' || t.description?.includes('نصيب السنتر')))
-    .reduce((sum, t) => sum + t.amount, 0);
-
-  return Math.max(0, totalCenterShareCollected - centerPayouts);
+  const settlements = getStore<CenterSettlement>(CENTER_KEYS.settlements);
+  // Money he is still holding for a center = the negative side of each center's net balance.
+  let owed = 0;
+  getIncomeSources().forEach(src => {
+    // A center that collects on his behalf can never be owed money by him.
+    if (src.type === 'center_pays') return;
+    const balance = computeCenterBalance(src.id, payments, settlements);
+    if (balance.remaining < 0) owed += -balance.remaining;
+  });
+  return Math.round(owed * 100) / 100;
 }
 
 export function getAvailableBalance(): number {
@@ -566,6 +569,7 @@ const CENTER_KEYS = {
   payments: 'mmm_student_payments',
   settlements: 'mmm_center_settlements',
   groupSessions: 'mmm_center_group_sessions',
+  cycleReady: 'mmm_center_cycle_ready',
 } as const;
 
 export function getCenterStudents(centerId?: string): CenterStudent[] {
@@ -637,11 +641,14 @@ export function getStudentPayments(centerId?: string, studentId?: string): Stude
 export function addStudentPayment(payment: Omit<StudentPayment, 'id' | 'createdAt'>): StudentPayment {
   const payments = getStore<StudentPayment>(CENTER_KEYS.payments);
   const pId = generateId();
-  const p: StudentPayment = { ...payment, id: pId, createdAt: new Date().toISOString() };
+  // Split the payment from the center's rate unless the two shares were typed in.
+  const split = splitPayment(payment.amount, payment.centerId, payment.myShare, payment.centerShare);
+  const p: StudentPayment = { ...payment, myShare: split.myShare, centerShare: split.centerShare, id: pId, createdAt: new Date().toISOString() };
 
-  // If received by me, add to wallet and create Income Transaction
+  // If he received the money, the WHOLE amount lands in the wallet.
+  // The center's cut stays behind as a liability until the settlement clears it.
   if (p.receivedBy === 'me' && p.walletId) {
-    const amountToWallet = p.myShare != null ? p.myShare : p.amount;
+    const amountToWallet = p.amount;
     adjustWalletBalance(p.walletId, amountToWallet);
 
     const student = getCenterStudents().find(s => s.id === p.studentId);
@@ -656,7 +663,7 @@ export function addStudentPayment(payment: Omit<StudentPayment, 'id' | 'createdA
       incomeSourceId: p.centerId,
       paymentId: p.id,
       date: p.date,
-      description: `تحصيل: ${studentName}${centerName ? ` (${centerName})` : ''}`,
+      description: `تحصيل: ${studentName}${centerName ? ` (${centerName})` : ''}${p.centerShare ? ` — نصيب السنتر: ${p.centerShare} ج.م` : ''}`,
     });
     p.transactionId = txn.id;
   }
@@ -670,7 +677,7 @@ export function deleteStudentPayment(id: string): void {
   const payments = getStore<StudentPayment>(CENTER_KEYS.payments);
   const p = payments.find(x => x.id === id);
   if (p && p.receivedBy === 'me' && p.walletId) {
-    const amountToReverse = p.myShare != null ? p.myShare : p.amount;
+    const amountToReverse = p.amount;
     adjustWalletBalance(p.walletId, -amountToReverse);
 
     // Remove associated transaction
@@ -687,24 +694,179 @@ export function getCenterSettlements(centerId?: string): CenterSettlement[] {
   return centerId ? all.filter(s => s.centerId === centerId) : all;
 }
 
+// ==================== Settlement math (both directions, one net number) ====================
+
+export interface CenterBalance {
+  /** What the center owes him: only the cycles it has finished collecting from every student. */
+  receivable: number;
+  /** Sessions given but the center has not collected from all students yet. */
+  pending: number;
+  /** What he owes the center: the center's cut of money he collected himself. */
+  liability: number;
+  /** Net cash already received from the center (negative means he paid the center). */
+  settled: number;
+  /** receivable - liability */
+  net: number;
+  /** net - settled. Positive = the center still owes him. Negative = he still owes the center. */
+  remaining: number;
+}
+
+/** Split a payment using the center's stored rate; typed shares win over the derived ones. */
+export function splitPayment(amount: number, centerId: string, myShare?: number, centerShare?: number): { myShare: number; centerShare: number } {
+  const center = getIncomeSources().find(s => s.id === centerId);
+  const rate = center?.commissionRate ?? 0;
+  const derivedCenter = Math.round(amount * rate) / 100;
+  const cs = centerShare != null ? centerShare : derivedCenter;
+  const ms = myShare != null ? myShare : amount - cs;
+  return { myShare: ms, centerShare: cs };
+}
+
+/**
+ * What the center owes him.
+ * - center_pays (المنارة / رؤيا): the center collects from the students and pays him only after
+ *   every student has paid for that cycle, so only the cycles he marked as ready count.
+ * - any other center: his share of the payments the center itself collected.
+ */
+export function getCenterReceivable(centerId: string, paymentsIn?: StudentPayment[]): number {
+  const src = getIncomeSources().find(s => s.id === centerId);
+  const rate = src?.commissionRate ?? 0;
+  if (src?.type === 'center_pays') {
+    const { readyEarned } = centerCycleSplit(centerId);
+    return Math.round(readyEarned * (100 - rate)) / 100;
+  }
+  const payments = paymentsIn || getStore<StudentPayment>(CENTER_KEYS.payments);
+  return payments
+    .filter(p => p.centerId === centerId && p.receivedBy === 'center')
+    .reduce((sum, p) => sum + (p.myShare ?? (p.amount - Math.round(p.amount * rate) / 100)), 0);
+}
+
+/** Sessions already given but the center has not finished collecting for that cycle. */
+export function getCenterPending(centerId: string): number {
+  const src = getIncomeSources().find(s => s.id === centerId);
+  if (src?.type !== 'center_pays') return 0;
+  const rate = src.commissionRate ?? 0;
+  const { pendingEarned } = centerCycleSplit(centerId);
+  return Math.round(pendingEarned * (100 - rate)) / 100;
+}
+
+/** Cycles he flagged as "every student paid, the center owes me now". */
+export function getReadyCycles(centerId: string): number[] {
+  const all = getStore<{ centerId: string; cycleNumber: number }>(CENTER_KEYS.cycleReady);
+  return all.filter(r => r.centerId === centerId).map(r => r.cycleNumber);
+}
+
+export function setCycleReady(centerId: string, cycleNumber: number, ready: boolean): void {
+  const all = getStore<{ centerId: string; cycleNumber: number }>(CENTER_KEYS.cycleReady);
+  const rest = all.filter(r => !(r.centerId === centerId && r.cycleNumber === cycleNumber));
+  if (ready) rest.push({ centerId, cycleNumber });
+  setStore(CENTER_KEYS.cycleReady, rest);
+}
+
+/** Gross value of every 8-session cycle at this center, from the sessions he recorded. */
+export function getCenterCycleValues(centerId: string): { cycleNumber: number; sessions: number; earned: number }[] {
+  const groupSessions = getCenterGroupSessions(centerId);
+  const students = getCenterStudents(centerId);
+  const byId = new Map(students.map(s => [s.id, s]));
+  const src = getIncomeSources().find(s => s.id === centerId);
+  const perSession = (ids: string[]) =>
+    ids.reduce((sum, id) => sum + (byId.get(id)?.ratePerLesson ?? src?.ratePerLesson ?? 0), 0);
+
+  const map = new Map<number, { cycleNumber: number; sessions: number; earned: number }>();
+
+  if (groupSessions.length > 0) {
+    groupSessions.forEach(g => {
+      const cyc = Math.max(1, Math.ceil((g.sessionNumber || 1) / 8));
+      const cur = map.get(cyc) || { cycleNumber: cyc, sessions: 0, earned: 0 };
+      cur.sessions += 1;
+      cur.earned += perSession(g.attendeeStudentIds);
+      map.set(cyc, cur);
+    });
+  } else {
+    const sessions = getStudentSessions(centerId).filter(s => s.status === 'completed');
+    const dates = Array.from(new Set(sessions.map(s => s.date))).sort();
+    const cycleOfDate = new Map<string, number>();
+    dates.forEach((d, i) => cycleOfDate.set(d, Math.floor(i / 8) + 1));
+    sessions.forEach(s => {
+      const cyc = cycleOfDate.get(s.date) || 1;
+      const cur = map.get(cyc) || { cycleNumber: cyc, sessions: 0, earned: 0 };
+      cur.earned += s.amountEarned;
+      map.set(cyc, cur);
+    });
+    map.forEach(v => {
+      v.sessions = dates.filter(d => (cycleOfDate.get(d) || 1) === v.cycleNumber).length;
+    });
+  }
+
+  const values = Array.from(map.values()).sort((a, b) => a.cycleNumber - b.cycleNumber);
+
+  // At a center that pays him, a cycle is worth the full 8 sessions: the center settles the
+  // whole cycle once the students have paid, even if only part of it has been given yet.
+  if (src?.type === 'center_pays') {
+    const activeIds = students.filter(s => s.isActive).map(s => s.id);
+    const fullCycle = 8 * perSession(activeIds);
+    return values.map(v => ({ ...v, earned: fullCycle }));
+  }
+
+  return values;
+}
+
+function centerCycleSplit(centerId: string): { readyEarned: number; pendingEarned: number } {
+  const ready = getReadyCycles(centerId);
+  let readyEarned = 0;
+  let pendingEarned = 0;
+  getCenterCycleValues(centerId).forEach(c => {
+    if (ready.includes(c.cycleNumber)) readyEarned += c.earned;
+    else pendingEarned += c.earned;
+  });
+  return { readyEarned, pendingEarned };
+}
+
+export function computeCenterBalance(centerId: string, paymentsIn?: StudentPayment[], settlementsIn?: CenterSettlement[]): CenterBalance {
+  const payments = paymentsIn || getStore<StudentPayment>(CENTER_KEYS.payments);
+  const settlements = settlementsIn || getStore<CenterSettlement>(CENTER_KEYS.settlements);
+  const centerPayments = payments.filter(p => p.centerId === centerId);
+  const receivable = getCenterReceivable(centerId, centerPayments);
+  const pending = getCenterPending(centerId);
+  const liability = centerPayments
+    .filter(p => p.receivedBy === 'me')
+    .reduce((sum, p) => sum + (p.centerShare ?? 0), 0);
+  const settled = settlements
+    .filter(s => s.centerId === centerId)
+    .reduce((sum, s) => sum + s.amount, 0);
+  const net = receivable - liability;
+  return {
+    receivable: Math.round(receivable * 100) / 100,
+    pending: Math.round(pending * 100) / 100,
+    liability: Math.round(liability * 100) / 100,
+    settled: Math.round(settled * 100) / 100,
+    net: Math.round(net * 100) / 100,
+    remaining: Math.round((net - settled) * 100) / 100,
+  };
+}
+
+export function getCenterSettlementSummary(centerId: string): CenterBalance {
+  return computeCenterBalance(centerId);
+}
+
 export function addCenterSettlement(settlement: Omit<CenterSettlement, 'id' | 'createdAt'>): CenterSettlement {
   const settlements = getStore<CenterSettlement>(CENTER_KEYS.settlements);
   const sId = generateId();
   const s: CenterSettlement = { ...settlement, id: sId, createdAt: new Date().toISOString() };
 
-  // Add to wallet and create Income Transaction
-  adjustWalletBalance(s.walletId, s.amount);
-
+  // Positive = cash received from the center, negative = cash paid to the center.
   const center = getIncomeSources().find(src => src.id === s.centerId);
   const centerName = center?.nameAr || 'سنتر';
+  const isOut = s.amount < 0;
+  adjustWalletBalance(s.walletId, s.amount);
   const txn = addTransaction({
-    type: 'income',
-    amount: s.amount,
+    type: isOut ? 'expense' : 'income',
+    amount: Math.abs(s.amount),
+    category: isOut ? 'نصيب السنتر' : undefined,
     walletId: s.walletId,
     incomeSourceId: s.centerId,
     settlementId: s.id,
     date: s.date,
-    description: `تسوية من: ${centerName}`,
+    description: isOut ? `دفعة للسنتر: ${centerName}` : `تسوية من: ${centerName}`,
   });
   s.transactionId = txn.id;
 
@@ -776,21 +938,14 @@ export function getCenterCycleStats(centerId: string): CenterCycleStats {
   let owedToMe = 0;
   let totalEarned = 0;
 
-  if (isFarouk) {
-    const paidToCenterMyShare = payments
-      .filter(p => p.receivedBy === 'center')
-      .reduce((sum, p) => sum + (p.myShare ?? p.amount), 0);
-    owedToMe = Math.max(0, paidToCenterMyShare - totalSettled);
-    totalEarned = studentSessions.reduce((sum, s) => sum + s.amountEarned, 0);
-  } else if (isCenterPays) {
-    totalEarned = studentSessions.reduce((sum, s) => sum + s.amountEarned, 0);
-    owedToMe = Math.max(0, totalEarned - totalSettled);
-  } else if (is4Geeks) {
+  const balance = computeCenterBalance(centerId, payments, settlements);
+  totalEarned = studentSessions.reduce((sum, s) => sum + s.amountEarned, 0);
+  if (is4Geeks) {
     const paidTotal = payments.reduce((sum, p) => sum + p.amount, 0);
-    totalEarned = studentSessions.reduce((sum, s) => sum + s.amountEarned, 0);
     owedToMe = Math.max(0, totalEarned - paidTotal);
+  } else if (isFarouk || isCenterPays) {
+    owedToMe = Math.max(0, balance.remaining);
   } else {
-    totalEarned = studentSessions.reduce((sum, s) => sum + s.amountEarned, 0);
     owedToMe = Math.max(0, totalEarned - totalSettled);
   }
 
@@ -810,6 +965,18 @@ export function getCenterCycleStats(centerId: string): CenterCycleStats {
 // Reconcile any past payments or settlements created before this update
 export function reconcilePaymentsAndSettlements(): void {
   if (typeof window === 'undefined') return;
+  // Backfill the center commission rate for data created before it existed.
+  const sources = getStore<IncomeSource>(STORAGE_KEYS.incomeSources);
+  const defaultRates: Record<string, number> = { src_farouk: 20, src_manara: 25, src_roya: 25, src_4geeks: 0 };
+  let sourcesModified = false;
+  sources.forEach(src => {
+    if (src.commissionRate == null && defaultRates[src.id] != null) {
+      src.commissionRate = defaultRates[src.id];
+      sourcesModified = true;
+    }
+  });
+  if (sourcesModified) setStore(STORAGE_KEYS.incomeSources, sources);
+
   const payments = getStore<StudentPayment>(CENTER_KEYS.payments);
   const settlements = getStore<CenterSettlement>(CENTER_KEYS.settlements);
   let txns = getStore<Transaction>(STORAGE_KEYS.transactions);
@@ -844,20 +1011,22 @@ export function reconcilePaymentsAndSettlements(): void {
   });
 
   settlements.forEach(s => {
-    if (s.walletId && s.amount > 0) {
+    if (s.walletId && s.amount !== 0) {
       const hasTxn = txns.some(t => t.settlementId === s.id || (s.transactionId && t.id === s.transactionId));
       if (!hasTxn) {
         const center = getIncomeSources().find(src => src.id === s.centerId);
         const centerName = center?.nameAr || 'سنتر';
+        const isOut = s.amount < 0;
         const newTxn: Transaction = {
           id: generateId(),
-          type: 'income',
-          amount: s.amount,
+          type: isOut ? 'expense' : 'income',
+          amount: Math.abs(s.amount),
+          category: isOut ? 'نصيب السنتر' : undefined,
           walletId: s.walletId,
           incomeSourceId: s.centerId,
           settlementId: s.id,
           date: s.date,
-          description: `تسوية من: ${centerName}`,
+          description: isOut ? `دفعة للسنتر: ${centerName}` : `تسوية من: ${centerName}`,
           createdAt: s.createdAt || new Date().toISOString(),
         };
         txns.push(newTxn);
@@ -920,3 +1089,4 @@ export function importAllData(jsonString: string): boolean {
     return false;
   }
 }
+

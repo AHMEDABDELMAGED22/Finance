@@ -18,6 +18,8 @@ export interface IncomeSource {
   nameAr: string;
   type: IncomeSourceType;
   paymentSchedule: PaymentSchedule;
+  /** Percentage the center keeps from every payment (Farouk 20, Roya 25, Manara 25). */
+  commissionRate?: number;
   ratePerLesson?: number;
   monthlyRate?: number;
   packageLessons?: number;
@@ -90,6 +92,10 @@ export interface Obligation {
   dueDate: string;
   isRecurring: boolean;
   recurringDay?: number;
+  /** Installment plan (gam3eya, installments): total count, per-installment value, paid so far. */
+  installmentCount?: number;
+  installmentAmount?: number;
+  paidInstallments?: number;
   status: 'active' | 'completed' | 'overdue';
   notes?: string;
   createdAt: string;
@@ -186,3 +192,4 @@ export interface CenterCycleStats {
   totalEarned: number;
   totalSettled: number;
 }
+

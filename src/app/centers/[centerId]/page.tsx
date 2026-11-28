@@ -46,6 +46,7 @@ export default function CenterDetailPage() {
   const [showSettlement, setShowSettlement] = useState(false);
   const [showPayRental, setShowPayRental] = useState(false);
   const [showAddGroupSession, setShowAddGroupSession] = useState(false);
+  const [rateInput, setRateInput] = useState('');
 
   // Center type helpers
   const isFarouk = centerId === 'src_farouk';
@@ -54,6 +55,7 @@ export default function CenterDetailPage() {
 
   const refresh = useCallback(() => {
     setSource(db.getIncomeSources().find(s => s.id === centerId) || null);
+    setRateInput(String(db.getIncomeSources().find(s => s.id === centerId)?.commissionRate ?? 0));
     setStudents(db.getCenterStudents(centerId));
     setSessions(db.getStudentSessions(centerId));
     setPayments(db.getStudentPayments(centerId));
@@ -86,7 +88,7 @@ export default function CenterDetailPage() {
       const stSessions = sessions.filter(s => s.studentId === st.id && s.status === 'completed');
       const stPayments = payments.filter(p => p.studentId === st.id);
       const earnedFromSessions = stSessions.reduce((s, ses) => s + ses.amountEarned, 0);
-      const earned = earnedFromSessions > 0 ? earnedFromSessions : (st.agreedAmount || 0);
+      const earned = earnedFromSessions > 0 ? earnedFromSessions : (st.monthlyRate || st.agreedAmount || 0);
       const paidTotal = stPayments.reduce((s, p) => s + p.amount, 0);
       const paidToMe = stPayments.filter(p => p.receivedBy === 'me').reduce((s, p) => s + p.amount, 0);
       const paidToCenter = stPayments.filter(p => p.receivedBy === 'center').reduce((s, p) => s + p.amount, 0);
@@ -147,10 +149,13 @@ export default function CenterDetailPage() {
     const paidToMe = Object.values(studentStats).reduce((s, st) => s + st.paidToMe, 0);
     const paidToCenter = Object.values(studentStats).reduce((s, st) => s + st.paidToCenter, 0);
     const totalSettled = settlements.reduce((s, st) => s + st.amount, 0);
-    const owedByCenter = isFarouk
-      ? payments.filter(p => p.receivedBy === 'center').reduce((s, p) => s + (p.myShare ?? p.amount), 0) - totalSettled
-      : (isCenterPays ? totalEarned - totalSettled : paidToCenter - totalSettled);
-    const myActualReceived = isCenterPays ? totalSettled : (paidToMe + totalSettled);
+    const balance = db.computeCenterBalance(centerId, payments, settlements);
+    // Positive = the center still owes him, negative = he still owes the center.
+    // A center-pays center collects on his behalf, so its balance can only be in his favour.
+    const owedByCenter = isCenterPays ? Math.max(0, balance.remaining) : balance.remaining;
+    const receivable = balance.receivable;
+    const liability = balance.liability;
+    const myActualReceived = paidToMe + Math.max(0, totalSettled);
 
     // 4GEEKS room rentals
     const totalSessions = sessions.filter(s => s.status === 'completed').length;
@@ -162,9 +167,10 @@ export default function CenterDetailPage() {
 
     return {
       totalEarned, totalPaid, paidToMe, paidToCenter, totalSettled, owedByCenter,
+      receivable, liability, netBalance: balance.net, pending: balance.pending,
       myActualReceived, roomRentalDue, roomRentalPaid, roomRentalRemaining, netProfit, totalSessions
     };
-  }, [studentStats, settlements, payments, rentals, isFarouk, is4Geeks, isCenterPays, sessions, source]);
+  }, [studentStats, settlements, payments, rentals, isFarouk, is4Geeks, isCenterPays, sessions, source, centerId]);
 
   // Group-level stats for Al Farouk
   const faroukGroupStats = useMemo(() => {
@@ -207,6 +213,8 @@ export default function CenterDetailPage() {
     return db.getCenterCycleStats(centerId);
   }, [centerId, groupSessions, sessions, payments, settlements]);
 
+  const isCycleReady = db.getReadyCycles(centerId).includes(cycleStats.cycleNumber);
+
   if (!mounted || !source) return null;
 
   return (
@@ -231,10 +239,36 @@ export default function CenterDetailPage() {
         </button>
       </div>
 
+      {/* Center commission rate */}
+      <div className="bg-white rounded-xl border border-gray-100 shadow-sm px-3 py-2 flex items-center justify-between">
+        <div>
+          <p className="text-xs font-bold text-gray-700">نسبة السنتر</p>
+          <p className="text-[10px] text-gray-400">تُطبق على الدفعات الجديدة فقط</p>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <input
+            type="number"
+            value={rateInput}
+            onChange={e => setRateInput(e.target.value)}
+            className="w-16 p-2 border border-gray-200 rounded-lg text-center text-sm font-bold outline-none focus:ring-1 focus:ring-emerald-500"
+          />
+          <span className="text-sm text-gray-500 font-bold">%</span>
+          <button
+            onClick={() => { db.updateIncomeSource(centerId, { commissionRate: parseFloat(rateInput) || 0 }); handleMutation(); }}
+            className="bg-emerald-600 text-white px-3 py-2 rounded-lg text-xs font-bold active:scale-95"
+          >
+            حفظ
+          </button>
+        </div>
+      </div>
+
       {/* 8-Session Cycle Progress Meter & Passed 8-Sessions Owed Alert */}
       <CenterSessionMeter
         stats={cycleStats}
         centerName={source.nameAr}
+        settled={isCenterPays
+          ? (isCycleReady && summary.owedByCenter === 0)
+          : (summary.owedByCenter === 0 && settlements.length > 0)}
         onAddSession={() => setShowAddGroupSession(true)}
         onSettle={(isCenterPays || isFarouk) ? () => setShowSettlement(true) : undefined}
       />
@@ -261,8 +295,8 @@ export default function CenterDetailPage() {
 
           {(isFarouk || isCenterPays) && (
             <div>
-              <p className="text-amber-200 text-[10px]">مستحق طرف السنتر</p>
-              <p className="text-lg font-bold text-amber-300">{formatCurrency(Math.max(0, summary.owedByCenter))}</p>
+              <p className="text-amber-200 text-[10px]">{summary.owedByCenter >= 0 ? 'مستحق طرف السنتر' : 'مستحق للسنتر'}</p>
+              <p className="text-lg font-bold text-amber-300">{formatCurrency(Math.abs(summary.owedByCenter))}</p>
             </div>
           )}
 
@@ -286,14 +320,34 @@ export default function CenterDetailPage() {
 
       {/* Prominent Quick Actions for Roya / Manara / 4GEEKS */}
       {isCenterPays && (
-        <div className="bg-emerald-50 rounded-2xl p-3 border border-emerald-200 flex items-center justify-between shadow-sm">
-          <div>
-            <p className="text-xs text-emerald-800 font-bold">تسوية دفعات السنتر المباشرة</p>
-            <p className="text-[11px] text-emerald-600">مستحق لك طرف {source.nameAr}: <span className="font-bold">{formatCurrency(Math.max(0, summary.owedByCenter))}</span></p>
+        <div className="bg-emerald-50 rounded-2xl p-3 border border-emerald-200 space-y-2 shadow-sm">
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="text-xs text-emerald-800 font-bold">تحصيل دورات {source.nameAr}</p>
+              <p className="text-[11px] text-emerald-700">
+                الدورة #{cycleStats.cycleNumber} — {cycleStats.sessionInCycle} من 8 حصص
+              </p>
+            </div>
+            <button
+              onClick={() => { db.setCycleReady(centerId, cycleStats.cycleNumber, !isCycleReady); handleMutation(); }}
+              className={`px-3 py-2 rounded-xl text-[11px] font-bold active:scale-95 shadow ${isCycleReady ? 'bg-gray-200 text-gray-700' : 'bg-amber-500 text-white'}`}
+            >
+              {isCycleReady ? 'إلغاء الجاهزية' : 'الطلبة دفعت كلها — جاهز للتحصيل'}
+            </button>
+          </div>
+          <div className="grid grid-cols-2 gap-2 text-center text-xs">
+            <div className="bg-white rounded-xl p-2 border border-emerald-100">
+              <p className="text-[10px] text-emerald-700">جاهز للتحصيل</p>
+              <p className="font-bold text-emerald-800">{formatCurrency(summary.owedByCenter)}</p>
+            </div>
+            <div className="bg-white rounded-xl p-2 border border-gray-200">
+              <p className="text-[10px] text-gray-500">معلّق — مستني تحصيل السنتر</p>
+              <p className="font-bold text-gray-700">{formatCurrency(summary.pending as number)}</p>
+            </div>
           </div>
           <button
             onClick={() => setShowSettlement(true)}
-            className="bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-2 rounded-xl text-xs font-bold active:scale-95 shadow"
+            className="w-full bg-emerald-600 hover:bg-emerald-700 text-white py-2.5 rounded-xl text-xs font-bold active:scale-95 shadow"
           >
             💰 استلام دفعة من السنتر
           </button>
@@ -638,6 +692,7 @@ export default function CenterDetailPage() {
         <ReportsSection
           studentStats={studentStats}
           students={students}
+          sessions={sessions}
           summary={summary}
           isFarouk={isFarouk}
           is4Geeks={is4Geeks}
@@ -674,25 +729,38 @@ function SettlementsSection({ sourceName, settlements, wallets, summary, onAdd, 
 }) {
   return (
     <div className="space-y-4">
-      <div className="bg-amber-50 rounded-2xl p-4 border border-amber-200 shadow-sm">
-        <p className="text-xs text-amber-800 font-bold mb-2">حساب التسويات مع {sourceName}</p>
-        <div className="grid grid-cols-2 gap-3 text-center">
+      <div className="bg-amber-50 rounded-2xl p-4 border border-amber-200 shadow-sm space-y-3">
+        <p className="text-xs text-amber-800 font-bold">حساب التسويات مع {sourceName}</p>
+        <div className="grid grid-cols-2 gap-2 text-center">
           <div className="bg-white p-3 rounded-xl border border-amber-100">
-            <p className="text-[10px] text-amber-700">مستحق لك طرف السنتر</p>
-            <p className="text-lg font-bold text-amber-800">{formatCurrency(Math.max(0, summary.owedByCenter as number))}</p>
+            <p className="text-[10px] text-amber-700">مستحق لي من السنتر</p>
+            <p className="text-base font-bold text-amber-800">{formatCurrency(summary.receivable as number)}</p>
           </div>
           <div className="bg-white p-3 rounded-xl border border-amber-100">
-            <p className="text-[10px] text-green-700">تم تسليمه لك بالفعل</p>
-            <p className="text-lg font-bold text-green-700">{formatCurrency(summary.totalSettled as number)}</p>
+            <p className="text-[10px] text-red-700">مستحق للسنتر (معايا)</p>
+            <p className="text-base font-bold text-red-700">{formatCurrency(summary.liability as number)}</p>
+          </div>
+          <div className="bg-white p-3 rounded-xl border border-amber-100">
+            <p className="text-[10px] text-blue-700">تمت تسويته</p>
+            <p className="text-base font-bold text-blue-700">{formatCurrency(summary.totalSettled as number)}</p>
+          </div>
+          <div className="bg-white p-3 rounded-xl border border-emerald-200">
+            <p className="text-[10px] text-emerald-700">الصافي المتبقي</p>
+            <p className={`text-base font-bold ${(summary.owedByCenter as number) >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
+              {(summary.owedByCenter as number) >= 0 ? 'لي' : 'عليّ'} {formatCurrency(Math.abs(summary.owedByCenter as number))}
+            </p>
           </div>
         </div>
+        <p className="text-[10px] text-amber-700 bg-white/70 rounded-lg p-2">
+          التسوية الواحدة تقفل الاتجاهين: بتسجل الصافي، ولو الصافي بالسالب يعني أنت اللي بتدفع للسنتر.
+        </p>
       </div>
 
       <button
         onClick={onAdd}
         className="w-full bg-emerald-600 hover:bg-emerald-700 text-white py-3.5 rounded-xl font-bold text-sm active:scale-[0.98] shadow flex items-center justify-center gap-2"
       >
-        <span>💰</span> تسجيل دفعة مستلمة من السنتر
+        <span>💰</span> تسوية شهرية مع السنتر
       </button>
 
       <div>
@@ -710,7 +778,7 @@ function SettlementsSection({ sourceName, settlements, wallets, summary, onAdd, 
                 return (
                   <div key={s.id} className="bg-white rounded-xl p-3 shadow-sm border border-gray-100 flex justify-between items-center">
                     <div>
-                      <p className="text-sm font-bold text-green-600">{formatCurrency(s.amount)}</p>
+                      <p className={`text-sm font-bold ${s.amount >= 0 ? 'text-green-600' : 'text-red-600'}`}>{s.amount >= 0 ? '+' : ''}{formatCurrency(s.amount)}</p>
                       <p className="text-xs text-gray-500">{formatDate(s.date)} • مستلم في: <strong>{wallet?.name}</strong></p>
                       {s.notes && <p className="text-[10px] text-gray-400 mt-0.5">{s.notes}</p>}
                     </div>
@@ -874,9 +942,9 @@ function PayRentalModal({ source, wallets, onClose }: {
 }
 
 // ============== Reports Section ==============
-function ReportsSection({ studentStats, students, summary, isFarouk, is4Geeks, isCenterPays, faroukGroups }: {
+function ReportsSection({ studentStats, students, sessions, summary, isFarouk, is4Geeks, isCenterPays, faroukGroups }: {
   studentStats: Record<string, { totalEarned: number; totalPaid: number; remaining: number; paidToMe: number; paidToCenter: number; sessionsCount: number; status: string }>;
-  students: CenterStudent[]; summary: Record<string, number>; isFarouk: boolean; is4Geeks: boolean; isCenterPays: boolean;
+  students: CenterStudent[]; sessions: StudentSession[]; summary: Record<string, number>; isFarouk: boolean; is4Geeks: boolean; isCenterPays: boolean;
   faroukGroups?: Record<string, { count: number; earned: number; paid: number; remaining: number }>;
 }) {
   const active = students.filter(s => s.isActive);
@@ -906,6 +974,9 @@ function ReportsSection({ studentStats, students, summary, isFarouk, is4Geeks, i
           </div>
         </div>
       )}
+
+      {/* Sessions per group this month */}
+      <SessionsByGroupCard students={students} sessions={sessions} />
 
       {/* Summary Cards */}
       <div className="grid grid-cols-2 gap-2">
@@ -1232,17 +1303,23 @@ function PaymentModal({ studentId, centerId, isFarouk, wallets, onClose }: {
     else setWalletId('wallet_instapay');
   }, [method]);
 
+  const rate = db.getIncomeSources().find(s => s.id === centerId)?.commissionRate ?? 0;
+  const amtNum = parseFloat(amount) || 0;
+  const derivedCenter = Math.round(amtNum * rate) / 100;
+  const derivedMine = amtNum - derivedCenter;
+  const receiver: 'me' | 'center' = isFarouk ? receivedBy : (centerId === 'src_4geeks' ? 'me' : 'center');
+
   const handleSave = () => {
     const amt = parseFloat(amount);
     if (!amt || amt <= 0) return;
-    const myShareNum = isFarouk ? (parseFloat(myShare) || amt) : undefined;
-    const centerShareNum = isFarouk ? (parseFloat(centerShareVal) || 0) : undefined;
+    const myShareNum = myShare.trim() !== '' ? parseFloat(myShare) : derivedMine;
+    const centerShareNum = centerShareVal.trim() !== '' ? parseFloat(centerShareVal) : derivedCenter;
 
     db.addStudentPayment({
       studentId, centerId, date, amount: amt,
       paymentMethod: method,
-      receivedBy: isFarouk ? receivedBy : (centerId === 'src_4geeks' ? 'me' : 'center'),
-      walletId: (isFarouk ? receivedBy === 'me' : centerId === 'src_4geeks') ? walletId : undefined,
+      receivedBy: receiver,
+      walletId: receiver === 'me' ? walletId : undefined,
       myShare: myShareNum, centerShare: centerShareNum,
       notes: notes || undefined,
     });
@@ -1284,40 +1361,48 @@ function PaymentModal({ studentId, centerId, isFarouk, wallets, onClose }: {
         </div>
 
         {isFarouk && (
-          <>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">مَن استلم الفلوس؟</label>
+            <div className="grid grid-cols-2 gap-2">
+              <button onClick={() => setReceivedBy('me')}
+                className={`p-3 rounded-xl text-xs font-bold ${receivedBy === 'me' ? 'bg-green-600 text-white' : 'bg-gray-100 text-gray-600'}`}>
+                🙋 أنا (مباشرة)
+              </button>
+              <button onClick={() => setReceivedBy('center')}
+                className={`p-3 rounded-xl text-xs font-bold ${receivedBy === 'center' ? 'bg-amber-600 text-white' : 'bg-gray-100 text-gray-600'}`}>
+                🏫 السنتر
+              </button>
+            </div>
+          </div>
+        )}
+
+        {rate > 0 && (
+          <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">مَن استلم الفلوس؟</label>
-              <div className="grid grid-cols-2 gap-2">
-                <button onClick={() => setReceivedBy('me')}
-                  className={`p-3 rounded-xl text-xs font-bold ${receivedBy === 'me' ? 'bg-green-600 text-white' : 'bg-gray-100 text-gray-600'}`}>
-                  🙋 أنا (مباشرة)
-                </button>
-                <button onClick={() => setReceivedBy('center')}
-                  className={`p-3 rounded-xl text-xs font-bold ${receivedBy === 'center' ? 'bg-amber-600 text-white' : 'bg-gray-100 text-gray-600'}`}>
-                  🏫 السنتر (تسوية لاحقاً)
-                </button>
-              </div>
+              <label className="block text-xs font-medium text-gray-700 mb-1">نصيبي من المبلغ</label>
+              <input type="number" value={myShare} onChange={e => setMyShare(e.target.value)} placeholder={String(derivedMine)}
+                className="w-full p-2.5 border border-gray-200 rounded-xl text-sm outline-none focus:ring-1 focus:ring-green-500 font-bold" />
             </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-medium text-gray-700 mb-1">نصيبي من المبلغ</label>
-                <input type="number" value={myShare} onChange={e => setMyShare(e.target.value)} placeholder={amount || '0'}
-                  className="w-full p-2.5 border border-gray-200 rounded-xl text-sm outline-none focus:ring-1 focus:ring-green-500 font-bold" />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-gray-700 mb-1">نصيب السنتر</label>
-                <input type="number" value={centerShareVal} onChange={e => setCenterShareVal(e.target.value)} placeholder="0"
-                  className="w-full p-2.5 border border-gray-200 rounded-xl text-sm outline-none focus:ring-1 focus:ring-green-500 font-bold" />
-              </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-700 mb-1">نصيب السنتر ({rate}%)</label>
+              <input type="number" value={centerShareVal} onChange={e => setCenterShareVal(e.target.value)} placeholder={String(derivedCenter)}
+                className="w-full p-2.5 border border-gray-200 rounded-xl text-sm outline-none focus:ring-1 focus:ring-green-500 font-bold" />
             </div>
+            <p className="col-span-2 text-[11px] text-gray-500">
+              المحسوب: لي {formatCurrency(derivedMine)} • للسنتر {formatCurrency(derivedCenter)}
+            </p>
+          </div>
+        )}
 
-            {receivedBy === 'center' && (
-              <p className="text-xs text-amber-700 bg-amber-50 p-2.5 rounded-xl border border-amber-200">
-                ⚠️ هذا المبلغ تم تحصيله بواسطة السنتر — سيظهر كمستحق لك لدى السنتر ولن يضاف لمحفظتك حتى تتم التسوية.
-              </p>
-            )}
-          </>
+        {receiver === 'center' && (
+          <p className="text-xs text-amber-700 bg-amber-50 p-2.5 rounded-xl border border-amber-200">
+            ⚠️ السنتر استلم المبلغ — هيظهر مستحق لك طرف السنتر، ومش هيتضاف لمحفظتك.
+          </p>
+        )}
+        {receiver === 'me' && rate > 0 && (
+          <p className="text-xs text-emerald-700 bg-emerald-50 p-2.5 rounded-xl border border-emerald-200">
+            ℹ️ المبلغ كله هيتضاف للمحفظة، ونصيب السنتر هيفضل مستحق عليك لحد التسوية.
+          </p>
         )}
 
         {isCenterPays && (
@@ -1409,27 +1494,36 @@ function SessionModal({ studentId, centerId, source, onClose }: {
 function SettlementModal({ centerId, sourceName, wallets, onClose }: {
   centerId: string; sourceName: string; wallets: Wallet[]; onClose: () => void;
 }) {
-  const [amount, setAmount] = useState('');
+  const isCenterPaysCenter = db.getIncomeSources().find(s => s.id === centerId)?.type === 'center_pays';
+  const balance = db.getCenterSettlementSummary(centerId);
+  const remaining = isCenterPaysCenter ? Math.max(0, balance.remaining) : balance.remaining;
+  const [amount, setAmount] = useState(() => String(Math.round(remaining * 100) / 100));
   const [walletId, setWalletId] = useState('wallet_cash');
   const [date, setDate] = useState(getToday());
   const [notes, setNotes] = useState('');
 
   const handleSave = () => {
     const amt = parseFloat(amount);
-    if (!amt || amt <= 0) return;
+    if (!amt) return;
     db.addCenterSettlement({ centerId, date, amount: amt, walletId, notes: notes || undefined });
     onClose();
   };
 
   return (
-    <Modal isOpen={true} onClose={onClose} title={`💰 استلام دفعة من ${sourceName}`}>
+    <Modal isOpen={true} onClose={onClose} title={`💰 تسوية مع ${sourceName}`}>
       <div className="space-y-4">
+        <div className="bg-gray-50 rounded-xl p-3 space-y-1.5 text-xs">
+          <div className="flex justify-between"><span className="text-gray-500">مستحق لي من السنتر</span><span className="font-bold text-amber-700">{formatCurrency(balance.receivable)}</span></div>
+          <div className="flex justify-between"><span className="text-gray-500">مستحق للسنتر (معايا)</span><span className="font-bold text-red-600">{formatCurrency(balance.liability)}</span></div>
+          <div className="flex justify-between"><span className="text-gray-500">تمت تسويته قبل كده</span><span className="font-bold text-blue-600">{formatCurrency(balance.settled)}</span></div>
+          <div className="flex justify-between border-t border-gray-200 pt-1.5"><span className="font-bold text-gray-700">الصافي المتبقي</span><span className={`font-bold ${remaining >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>{formatCurrency(remaining)}</span></div>
+        </div>
         <p className="text-xs text-emerald-800 bg-emerald-50 p-3 rounded-xl border border-emerald-200">
-          هذا المبلغ الذي سلّمه لك السنتر مباشرة من مستحقاتك، وسيتم إضافته إلى المحفظة التي تختارها.
+          التسوية بتقفل الاتجاهين مع بعض. لو الصافي بالسالب، المبلغ هيتسجل كدفعة منك للسنتر من المحفظة اللي تختارها.
         </p>
 
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">المبلغ المستلم (ج.م)</label>
+          <label className="block text-sm font-medium text-gray-700 mb-1">الصافي المستلم نقداً (ج.م) — يقدر يكون بالسالب</label>
           <input type="number" value={amount} onChange={e => setAmount(e.target.value)} placeholder="0"
             className="w-full p-4 border border-gray-200 rounded-xl text-2xl font-bold text-center outline-none focus:ring-2 focus:ring-emerald-500" autoFocus />
         </div>
@@ -1458,9 +1552,9 @@ function SettlementModal({ centerId, sourceName, wallets, onClose }: {
             className="w-full p-3 border border-gray-200 rounded-xl text-sm outline-none" />
         </div>
 
-        <button onClick={handleSave} disabled={!amount || parseFloat(amount) <= 0}
+        <button onClick={handleSave} disabled={!amount || !parseFloat(amount)}
           className="w-full bg-emerald-600 hover:bg-emerald-700 text-white py-4 rounded-xl font-bold disabled:opacity-50 active:scale-[0.98] shadow">
-          تأكيد استلام الدفعة
+          تأكيد التسوية
         </button>
       </div>
     </Modal>
@@ -1826,5 +1920,61 @@ function AddGroupSessionModal({
         </button>
       </div>
     </Modal>
+  );
+}
+
+
+// ============== Sessions per group (month) ==============
+function SessionsByGroupCard({ students, sessions }: { students: CenterStudent[]; sessions: StudentSession[] }) {
+  const monthKey = (d: string) => {
+    const x = new Date(d);
+    return `${x.getFullYear()}-${x.getMonth()}`;
+  };
+  const thisMonth = monthKey(new Date().toISOString());
+  const active = students.filter(s => s.isActive);
+  const groups = Array.from(new Set(active.map(s => s.group || 'بدون مجموعة')));
+  const rows = groups.map(g => {
+    const members = active.filter(s => (s.group || 'بدون مجموعة') === g);
+    const memberIds = new Set(members.map(m => m.id));
+    const monthSessions = sessions.filter(s => s.status === 'completed' && memberIds.has(s.studentId) && monthKey(s.date) === thisMonth);
+    const held = new Set(monthSessions.map(s => s.date)).size;
+    return {
+      group: g,
+      held,
+      members: members.map(m => ({
+        id: m.id,
+        name: m.name,
+        attended: monthSessions.filter(s => s.studentId === m.id).length,
+      })),
+    };
+  });
+
+  return (
+    <div className="bg-white rounded-xl p-4 shadow-sm border border-gray-100 space-y-3">
+      <div className="flex items-center justify-between">
+        <h3 className="font-bold text-gray-800 text-sm">حصص الشهر لكل مجموعة</h3>
+        <span className="text-[10px] text-gray-400">{new Date().toLocaleDateString('ar-EG', { month: 'long', year: 'numeric' })}</span>
+      </div>
+      {rows.length === 0 && <p className="text-xs text-gray-400 text-center py-3">لا يوجد طلبة بعد</p>}
+      {rows.map(r => (
+        <div key={r.group} className="border border-gray-100 rounded-xl p-3 space-y-2">
+          <div className="flex items-center justify-between text-xs">
+            <p className="font-bold text-gray-800">{r.group}</p>
+            <p className="text-gray-500">{r.held} حصة • {r.members.length} طالب</p>
+          </div>
+          <div className="space-y-1">
+            {r.members.map(m => (
+              <div key={m.id} className="flex items-center justify-between text-[11px] text-gray-600">
+                <span>{m.name}</span>
+                <span className={m.attended === r.held && r.held > 0 ? 'text-emerald-600 font-bold' : m.attended === 0 ? 'text-red-500' : 'text-amber-600 font-bold'}>
+                  {m.attended} / {r.held}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      ))}
+      <p className="text-[10px] text-gray-400">الحضور بيتسجل من تاب الحصص — العدد بيتحسب من الحصص المسجلة الشهر ده.</p>
+    </div>
   );
 }
