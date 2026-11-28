@@ -46,6 +46,7 @@ export default function CenterDetailPage() {
   const [showSettlement, setShowSettlement] = useState(false);
   const [showPayRental, setShowPayRental] = useState(false);
   const [showAddGroupSession, setShowAddGroupSession] = useState(false);
+  const [sessionTargetGroup, setSessionTargetGroup] = useState<string | undefined>(undefined);
   const [rateInput, setRateInput] = useState('');
 
   // Center type helpers
@@ -412,13 +413,14 @@ export default function CenterDetailPage() {
         <div className="space-y-2">
           <div className="flex items-center justify-between">
             <h2 className="text-xs font-bold text-gray-700">تقسيمة مجموعات سنتر الفاروق</h2>
-            <span className="text-[10px] text-gray-400">اختر مجموعة للفلترة السريعة</span>
+            <span className="text-[10px] text-gray-400">اختر مجموعة للفلترة وتسجيل حصصها</span>
           </div>
 
           <div className="grid grid-cols-3 gap-2">
             {FAROUK_GROUPS.map((grpName, idx) => {
               const gStat = faroukGroupStats[grpName];
               const isSelected = selectedGroup === grpName;
+              const gSessions = groupSessions.filter(s => s.groupName === grpName);
               const badgeColors = [
                 { bg: 'bg-blue-50', border: 'border-blue-200', text: 'text-blue-700', active: 'bg-blue-600 text-white' },
                 { bg: 'bg-purple-50', border: 'border-purple-200', text: 'text-purple-700', active: 'bg-purple-600 text-white' },
@@ -426,28 +428,58 @@ export default function CenterDetailPage() {
               ][idx];
 
               return (
-                <button
+                <div
                   key={grpName}
-                  onClick={() => setSelectedGroup(isSelected ? 'all' : grpName)}
-                  className={`p-2.5 rounded-xl text-right transition-all border text-xs ${
+                  className={`p-2.5 rounded-xl border text-xs flex flex-col justify-between transition-all ${
                     isSelected ? `${badgeColors.active} shadow-md border-transparent` : `${badgeColors.bg} ${badgeColors.border} ${badgeColors.text}`
                   }`}
                 >
-                  <p className="font-bold leading-tight truncate">{grpName}</p>
-                  <p className="text-[10px] mt-1 opacity-80">{gStat?.count || 0} طالب</p>
-                  <p className="font-bold text-[11px] mt-0.5">{formatCurrency(gStat?.earned || 0)}</p>
-                  {gStat && gStat.remaining > 0 && (
-                    <p className="text-[10px] text-red-500 font-medium">باقي: {formatCurrency(gStat.remaining)}</p>
-                  )}
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedGroup(isSelected ? 'all' : grpName)}
+                    className="text-right w-full"
+                  >
+                    <p className="font-bold leading-tight truncate">{grpName}</p>
+                    <div className="flex justify-between items-center mt-1 text-[10px] opacity-90">
+                      <span>{gStat?.count || 0} طالب</span>
+                      <span className="font-black">{gSessions.length} حصص</span>
+                    </div>
+                    <p className="font-bold text-[11px] mt-0.5">{formatCurrency(gStat?.earned || 0)}</p>
+                    {gStat && gStat.remaining > 0 && (
+                      <p className={`text-[10px] font-medium ${isSelected ? 'text-amber-200' : 'text-red-500'}`}>باقي: {formatCurrency(gStat.remaining)}</p>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSessionTargetGroup(grpName);
+                      setShowAddGroupSession(true);
+                    }}
+                    className={`mt-2 py-1 px-1.5 rounded-lg text-[10px] font-bold text-center transition-all ${
+                      isSelected ? 'bg-white/20 hover:bg-white/30 text-white' : 'bg-white hover:bg-gray-50 text-gray-700 shadow-xs border border-gray-200'
+                    }`}
+                  >
+                    ➕ تسجيل حصة
+                  </button>
+                </div>
               );
             })}
           </div>
 
           {selectedGroup !== 'all' && (
-            <div className="flex items-center justify-between bg-gray-100 px-3 py-1.5 rounded-lg text-xs">
-              <span className="text-gray-700">فلترة المجموعة الحالية: <strong>{selectedGroup}</strong></span>
-              <button onClick={() => setSelectedGroup('all')} className="text-blue-600 font-bold hover:underline">عرض الكل</button>
+            <div className="flex items-center justify-between bg-gray-100 px-3 py-1.5 rounded-xl text-xs">
+              <span className="text-gray-700">المجموعة المختارة: <strong>{selectedGroup}</strong> ({groupSessions.filter(s => s.groupName === selectedGroup).length} حصص مسجلة)</span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => { setSessionTargetGroup(selectedGroup); setShowAddGroupSession(true); }}
+                  className="bg-indigo-600 text-white px-2 py-0.5 rounded-lg text-[11px] font-bold hover:bg-indigo-700"
+                >
+                  ➕ تسجيل حصة للمجموعة
+                </button>
+                <button onClick={() => setSelectedGroup('all')} className="text-blue-600 font-bold hover:underline">عرض الكل</button>
+              </div>
             </div>
           )}
         </div>
@@ -457,7 +489,7 @@ export default function CenterDetailPage() {
       <div className="flex gap-2 overflow-x-auto hide-scrollbar pb-1">
         {[
           { v: 'students' as Tab, l: `👥 الطلبة (${students.filter(s => s.isActive).length})` },
-          ...(is4Geeks ? [{ v: 'sessions' as Tab, l: `📅 سجل الحصص (${groupSessions.length})` }] : []),
+          ...((is4Geeks || isFarouk) ? [{ v: 'sessions' as Tab, l: `📅 سجل الحصص (${groupSessions.length})` }] : []),
           ...((isFarouk || isCenterPays) ? [{ v: 'settlements' as Tab, l: '💰 تسويات السنتر' }] : []),
           ...(is4Geeks ? [{ v: 'rentals' as Tab, l: '🏠 إيجار القاعات' }] : []),
           { v: 'reports' as Tab, l: '📊 التقارير' },
@@ -682,7 +714,13 @@ export default function CenterDetailPage() {
           sessions={groupSessions}
           students={students}
           sourceName={source.nameAr}
-          onAdd={() => setShowAddGroupSession(true)}
+          isFarouk={isFarouk}
+          selectedGroup={selectedGroup}
+          onSelectGroup={(grp) => setSelectedGroup(grp)}
+          onAdd={(grp) => {
+            setSessionTargetGroup(grp || (selectedGroup !== 'all' ? selectedGroup : (isFarouk ? FAROUK_GROUPS[0] : undefined)));
+            setShowAddGroupSession(true);
+          }}
           onDelete={(id) => { db.deleteCenterGroupSession(id); handleMutation(); }}
         />
       )}
@@ -715,7 +753,13 @@ export default function CenterDetailPage() {
           existingSessions={groupSessions}
           source={source}
           wallets={wallets}
-          onClose={() => { setShowAddGroupSession(false); handleMutation(); }}
+          isFarouk={isFarouk}
+          initialGroup={sessionTargetGroup || (selectedGroup !== 'all' ? selectedGroup : (isFarouk ? FAROUK_GROUPS[0] : undefined))}
+          onClose={() => {
+            setShowAddGroupSession(false);
+            setSessionTargetGroup(undefined);
+            handleMutation();
+          }}
         />
       )}
     </div>
@@ -1566,44 +1610,90 @@ function GroupSessionsSection({
   sessions,
   students,
   sourceName,
+  isFarouk,
+  selectedGroup,
+  onSelectGroup,
   onAdd,
   onDelete,
 }: {
   sessions: CenterGroupSession[];
   students: CenterStudent[];
   sourceName: string;
-  onAdd: () => void;
+  isFarouk?: boolean;
+  selectedGroup?: string;
+  onSelectGroup?: (grp: string) => void;
+  onAdd: (group?: string) => void;
   onDelete: (id: string) => void;
 }) {
+  const activeGroup = (isFarouk && selectedGroup && selectedGroup !== 'all') ? selectedGroup : undefined;
+  const filteredSessions = activeGroup ? sessions.filter(s => s.groupName === activeGroup) : sessions;
+  const latestSessionNumber = filteredSessions.length > 0 ? filteredSessions[0].sessionNumber : 0;
+  const nextSessionNumber = filteredSessions.length > 0
+    ? Math.max(...filteredSessions.map(s => s.sessionNumber)) + 1
+    : 1;
+
   return (
     <div className="space-y-4">
+      {/* Al Farouk Group Filter Tabs */}
+      {isFarouk && (
+        <div className="flex gap-1.5 overflow-x-auto hide-scrollbar pb-1">
+          <button
+            type="button"
+            onClick={() => onSelectGroup?.('all')}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${
+              !activeGroup ? 'bg-indigo-600 text-white shadow-sm' : 'bg-white text-gray-600 border border-gray-200'
+            }`}
+          >
+            كل المجموعات ({sessions.length})
+          </button>
+          {FAROUK_GROUPS.map(grp => {
+            const count = sessions.filter(s => s.groupName === grp).length;
+            const isSel = activeGroup === grp;
+            return (
+              <button
+                key={grp}
+                type="button"
+                onClick={() => onSelectGroup?.(grp)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap ${
+                  isSel ? 'bg-indigo-600 text-white shadow-sm' : 'bg-white text-gray-600 border border-gray-200'
+                }`}
+              >
+                {grp} ({count})
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {/* Session Quick Overview Header */}
       <div className="bg-gradient-to-r from-purple-800 to-indigo-900 rounded-2xl p-4 text-white shadow-sm space-y-2">
         <div className="flex justify-between items-center">
           <div>
-            <h3 className="font-extrabold text-base">سجل وجدول حصص {sourceName}</h3>
+            <h3 className="font-extrabold text-base">
+              {activeGroup ? `حصص مجموعة: ${activeGroup}` : `سجل وجدول حصص ${sourceName}`}
+            </h3>
             <p className="text-xs text-purple-200 mt-0.5">
-              {sessions.length > 0 ? `تم إعطاء ${sessions.length} حصص حتى الآن` : 'لا توجد حصص مسجلة بعد'}
+              {filteredSessions.length > 0 ? `تم إعطاء ${filteredSessions.length} حصص` : 'لا توجد حصص مسجلة بعد'}
             </p>
           </div>
           <button
-            onClick={onAdd}
+            onClick={() => onAdd(activeGroup)}
             className="bg-emerald-500 hover:bg-emerald-600 text-white px-3.5 py-2 rounded-xl text-xs font-bold active:scale-95 shadow transition-all flex items-center gap-1.5"
           >
-            <span>➕</span> تسجيل حصة جديدة
+            <span>➕</span> {activeGroup ? `تسجيل حصة لـ ${activeGroup}` : 'تسجيل حصة جديدة'}
           </button>
         </div>
 
-        {sessions.length > 0 && (
+        {filteredSessions.length > 0 && (
           <div className="grid grid-cols-2 gap-2 pt-2 border-t border-purple-700/60 text-center">
             <div className="bg-white/10 rounded-xl p-2">
               <p className="text-[10px] text-purple-200">احنا في الحصة الكام؟</p>
-              <p className="text-sm font-bold text-white">الحصة #{sessions[0].sessionNumber}</p>
+              <p className="text-sm font-bold text-white">الحصة #{latestSessionNumber}</p>
             </div>
             <div className="bg-white/10 rounded-xl p-2">
               <p className="text-[10px] text-purple-200">الحصة القادمة</p>
               <p className="text-sm font-bold text-amber-300">
-                الحصة #{Math.max(...sessions.map(s => s.sessionNumber)) + 1}
+                الحصة #{nextSessionNumber}
               </p>
             </div>
           </div>
@@ -1611,29 +1701,36 @@ function GroupSessionsSection({
       </div>
 
       {/* List of Sessions */}
-      {sessions.length === 0 ? (
+      {filteredSessions.length === 0 ? (
         <div className="text-center py-12 bg-white rounded-2xl border border-dashed border-gray-200 text-gray-400">
           <p className="text-4xl mb-2">📅</p>
-          <p className="font-medium text-sm">لم يتم تسجيل أي حصة حتى الآن</p>
+          <p className="font-medium text-sm">
+            {activeGroup ? `لم يتم تسجيل أي حصة لمجموعة ${activeGroup} حتى الآن` : 'لم يتم تسجيل أي حصة حتى الآن'}
+          </p>
           <button
-            onClick={onAdd}
+            onClick={() => onAdd(activeGroup)}
             className="mt-3 bg-purple-600 text-white px-4 py-2 rounded-xl text-xs font-bold"
           >
-            + تسجيل أول حصة
+            + تسجيل أول حصة {activeGroup ? `لـ ${activeGroup}` : ''}
           </button>
         </div>
       ) : (
         <div className="space-y-3">
-          {sessions.map(ses => {
+          {filteredSessions.map(ses => {
             const attendeeStudents = students.filter(s => ses.attendeeStudentIds.includes(s.id));
             return (
               <div key={ses.id} className="bg-white rounded-2xl p-4 shadow-sm border border-gray-100 space-y-2">
                 <div className="flex items-start justify-between">
                   <div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <span className="bg-purple-100 text-purple-800 text-xs px-2.5 py-1 rounded-lg font-extrabold">
                         الحصة رقم #{ses.sessionNumber}
                       </span>
+                      {ses.groupName && (
+                        <span className="bg-blue-100 text-blue-800 text-xs px-2.5 py-1 rounded-lg font-extrabold">
+                          🏷️ {ses.groupName}
+                        </span>
+                      )}
                       <span className="text-xs text-gray-500 font-medium">📅 {formatDate(ses.date)}</span>
                     </div>
                     {ses.topic && (
@@ -1642,7 +1739,7 @@ function GroupSessionsSection({
                   </div>
                   <button
                     onClick={() => {
-                      if (confirm(`هل أنت متأكد من حذف الحصة رقم #${ses.sessionNumber}؟`)) {
+                      if (confirm(`هل أنت متأكد من حذف الحصة رقم #${ses.sessionNumber}${ses.groupName ? ` (${ses.groupName})` : ''}؟`)) {
                         onDelete(ses.id);
                       }
                     }}
@@ -1700,6 +1797,8 @@ function AddGroupSessionModal({
   existingSessions,
   source,
   wallets,
+  isFarouk,
+  initialGroup,
   onClose,
 }: {
   centerId: string;
@@ -1707,21 +1806,44 @@ function AddGroupSessionModal({
   existingSessions: CenterGroupSession[];
   source: IncomeSource;
   wallets: Wallet[];
+  isFarouk?: boolean;
+  initialGroup?: string;
   onClose: () => void;
 }) {
-  const nextNumber = existingSessions.length > 0 
-    ? Math.max(...existingSessions.map(s => s.sessionNumber)) + 1 
-    : 1;
+  const [selectedGroup, setSelectedGroup] = useState<string>(
+    initialGroup || (isFarouk ? FAROUK_GROUPS[0] : '')
+  );
 
-  const hasRoomRental = centerId === 'src_4geeks' || Boolean(source?.roomRental && source.roomRental > 0);
+  const getGroupSessions = (grp?: string) =>
+    grp ? existingSessions.filter(s => s.groupName === grp) : existingSessions;
 
-  const [sessionNumber, setSessionNumber] = useState(String(nextNumber));
+  const getNextNumber = (grp?: string) => {
+    const list = getGroupSessions(grp);
+    return list.length > 0 ? Math.max(...list.map(s => s.sessionNumber)) + 1 : 1;
+  };
+
+  const getEligibleStudents = (grp?: string) =>
+    grp ? students.filter(s => s.group === grp) : students;
+
+  const [sessionNumber, setSessionNumber] = useState(String(getNextNumber(selectedGroup)));
   const [date, setDate] = useState(getToday());
   const [topic, setTopic] = useState('');
-  const [selectedStudentIds, setSelectedStudentIds] = useState<string[]>(students.map(s => s.id));
+  const [selectedStudentIds, setSelectedStudentIds] = useState<string[]>(
+    getEligibleStudents(selectedGroup).map(s => s.id)
+  );
+
+  const handleGroupChange = (grp: string) => {
+    setSelectedGroup(grp);
+    setSessionNumber(String(getNextNumber(grp)));
+    setSelectedStudentIds(getEligibleStudents(grp).map(s => s.id));
+  };
+
+  const hasRoomRental = centerId === 'src_4geeks' || Boolean(source?.roomRental && source.roomRental > 0);
   const [deductRoomRental, setDeductRoomRental] = useState(hasRoomRental);
   const [rentalWalletId, setRentalWalletId] = useState('wallet_cash');
   const [notes, setNotes] = useState('');
+
+  const currentEligible = getEligibleStudents(selectedGroup);
 
   const toggleStudent = (id: string) => {
     setSelectedStudentIds(prev =>
@@ -1729,17 +1851,18 @@ function AddGroupSessionModal({
     );
   };
 
-  const selectAll = () => setSelectedStudentIds(students.map(s => s.id));
+  const selectAll = () => setSelectedStudentIds(currentEligible.map(s => s.id));
   const deselectAll = () => setSelectedStudentIds([]);
 
   const handleSave = () => {
-    const num = parseInt(sessionNumber) || nextNumber;
+    const num = parseInt(sessionNumber) || getNextNumber(selectedGroup);
     const roomRentalRate = source?.roomRental || (centerId === 'src_4geeks' ? 40 : 0);
     const rentalAmount = (hasRoomRental && deductRoomRental) ? roomRentalRate : undefined;
 
-    // 1. Add Group Session record
+    // 1. Add Group Session record with groupName
     db.addCenterGroupSession({
       centerId,
+      groupName: selectedGroup || undefined,
       sessionNumber: num,
       date,
       topic: topic || undefined,
@@ -1758,7 +1881,9 @@ function AddGroupSessionModal({
         date,
         amountEarned: rate,
         status: 'completed',
-        notes: `حصة جماعية رقم #${num}${topic ? ` (${topic})` : ''}`,
+        notes: selectedGroup
+          ? `حصة رقم #${num} لمجموعة ${selectedGroup}${topic ? ` (${topic})` : ''}`
+          : `حصة جماعية رقم #${num}${topic ? ` (${topic})` : ''}`,
       });
     });
 
@@ -1780,6 +1905,28 @@ function AddGroupSessionModal({
   return (
     <Modal isOpen={true} onClose={onClose} title={`📅 تسجيل حصة جديدة — ${source?.nameAr || 'السنتر'}`}>
       <div className="space-y-4">
+        {/* If Farouk, prominent group selector */}
+        {isFarouk && (
+          <div>
+            <label className="block text-xs font-bold text-gray-700 mb-1.5">اختر المجموعة المستهدفة *</label>
+            <div className="grid grid-cols-3 gap-1.5">
+              {FAROUK_GROUPS.map(grp => (
+                <button
+                  key={grp}
+                  type="button"
+                  onClick={() => handleGroupChange(grp)}
+                  className={`p-2.5 rounded-xl text-xs font-bold transition-all border text-center ${
+                    selectedGroup === grp
+                      ? 'bg-indigo-600 text-white border-indigo-600 shadow-sm'
+                      : 'bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100'
+                  }`}
+                >
+                  {grp}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         {/* Session Number & Date */}
         <div className="grid grid-cols-2 gap-3">
           <div>
@@ -1818,7 +1965,7 @@ function AddGroupSessionModal({
         <div>
           <div className="flex items-center justify-between mb-1.5">
             <label className="text-xs font-bold text-gray-700">
-              الطلبة الحاضرين ({selectedStudentIds.length} من {students.length})
+              الطلبة الحاضرين ({selectedStudentIds.length} من {currentEligible.length})
             </label>
             <div className="flex gap-2 text-[11px]">
               <button type="button" onClick={selectAll} className="text-purple-600 font-bold hover:underline">
@@ -1832,10 +1979,10 @@ function AddGroupSessionModal({
           </div>
 
           <div className="max-h-40 overflow-y-auto space-y-1.5 p-2 bg-gray-50 rounded-xl border border-gray-200">
-            {students.length === 0 ? (
-              <p className="text-xs text-gray-400 text-center py-2">لا يوجد طلبة مسجلين بعد</p>
+            {currentEligible.length === 0 ? (
+              <p className="text-xs text-gray-400 text-center py-2">لا يوجد طلبة مسجلين لهذه المجموعة بعد</p>
             ) : (
-              students.map(st => {
+              currentEligible.map(st => {
                 const isChecked = selectedStudentIds.includes(st.id);
                 return (
                   <label

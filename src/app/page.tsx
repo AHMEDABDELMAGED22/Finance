@@ -200,23 +200,44 @@ export default function Dashboard() {
           <div className="space-y-2">
             {app.obligations.filter(o => o.status === 'active').map(ob => {
               const days = getDaysUntil(ob.dueDate);
-              const progress = ob.totalAmount > 0 ? (ob.reservedAmount / ob.totalAmount) * 100 : 0;
+              const totalInst = ob.installmentCount || 0;
+              const paidInst = ob.paidInstallments || 0;
+              const isInstallment = totalInst > 0 && !!ob.installmentAmount;
+              const remainingInst = Math.max(0, totalInst - paidInst);
+              const progress = isInstallment
+                ? (paidInst / totalInst) * 100
+                : (ob.totalAmount > 0 ? (ob.reservedAmount / ob.totalAmount) * 100 : 0);
               return (
                 <div key={ob.id} className={`bg-white rounded-xl p-4 shadow-sm border ${days <= 7 ? 'border-amber-200' : 'border-gray-100'}`}>
                   <div className="flex justify-between items-start mb-2">
                     <div>
-                      <p className="font-medium text-gray-800">{ob.nameAr}</p>
+                      <div className="flex items-center gap-1.5">
+                        <p className="font-medium text-gray-800">{ob.nameAr}</p>
+                        {isInstallment && <span className="text-[10px] bg-purple-100 text-purple-700 px-1.5 py-0.5 rounded font-bold">🧾 أقساط</span>}
+                      </div>
                       <p className="text-xs text-gray-500">
                         {days > 0 ? `بعد ${days} يوم` : days === 0 ? 'اليوم!' : `متأخر ${Math.abs(days)} يوم`}
-                        {ob.isRecurring && ' • 🔄 شهري'}
+                        {ob.isRecurring && !isInstallment && ' • 🔄 شهري'}
                       </p>
                     </div>
                     <p className="font-bold text-gray-800">{formatCurrency(ob.totalAmount)}</p>
                   </div>
                   <div className="w-full bg-gray-100 rounded-full h-2 mb-1">
-                    <div className="bg-emerald-500 h-2 rounded-full transition-all" style={{ width: `${Math.min(progress, 100)}%` }} />
+                    <div className={`h-2 rounded-full transition-all ${isInstallment ? 'bg-purple-600' : 'bg-emerald-500'}`} style={{ width: `${Math.min(progress, 100)}%` }} />
                   </div>
-                  <p className="text-xs text-gray-500">محجوز: {formatCurrency(ob.reservedAmount)} من {formatCurrency(ob.totalAmount)}</p>
+                  <div className="flex justify-between text-xs text-gray-500">
+                    {isInstallment ? (
+                      <>
+                        <span className="font-bold text-purple-700">مدفوع {paidInst} من {totalInst} أقساط</span>
+                        <span>باقي {remainingInst} أقساط ({formatCurrency(remainingInst * (ob.installmentAmount || 0))})</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>محجوز: {formatCurrency(ob.reservedAmount)}</span>
+                        <span>من {formatCurrency(ob.totalAmount)}</span>
+                      </>
+                    )}
+                  </div>
                 </div>
               );
             })}

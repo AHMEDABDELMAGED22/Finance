@@ -172,6 +172,7 @@ export interface CenterSettlement {
 export interface CenterGroupSession {
   id: string;
   centerId: string;
+  groupName?: string;
   sessionNumber: number;
   date: string;
   topic?: string;

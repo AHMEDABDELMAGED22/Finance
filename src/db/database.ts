@@ -402,6 +402,26 @@ export function getObligations(): Obligation[] {
     setStore(STORAGE_KEYS.obligations, defaults);
     return defaults;
   }
+
+  // Ensure 'الجمعية' is configured as an installment plan (10 installments, 2 paid, 8 remaining)
+  let changed = false;
+  obs.forEach(o => {
+    if (o.id === 'ob_association' || o.nameAr.includes('جمعية')) {
+      if (!o.installmentCount || o.paidInstallments === undefined) {
+        o.installmentCount = 10;
+        o.paidInstallments = 2;
+        o.installmentAmount = o.installmentAmount || 7000;
+        o.totalAmount = o.installmentCount * o.installmentAmount;
+        o.isRecurring = false;
+        changed = true;
+      }
+    }
+  });
+
+  if (changed) {
+    setStore(STORAGE_KEYS.obligations, obs);
+  }
+
   return obs;
 }
 
@@ -437,9 +457,10 @@ function getDefaultObligations(): Obligation[] {
   return [
     {
       id: 'ob_association', name: 'Monthly Association', nameAr: 'الجمعية الشهرية',
-      totalAmount: 7000, reservedAmount: 0,
+      totalAmount: 70000, reservedAmount: 0,
       dueDate: getNextDueDate(21),
-      isRecurring: true, recurringDay: 21,
+      isRecurring: false, recurringDay: 21,
+      installmentCount: 10, installmentAmount: 7000, paidInstallments: 2,
       status: 'active', createdAt: now, updatedAt: now,
     },
     {
@@ -888,9 +909,12 @@ export function deleteCenterSettlement(id: string): void {
 
 // ==================== Center Group Sessions (4GEEKS & classes) ====================
 
-export function getCenterGroupSessions(centerId?: string): CenterGroupSession[] {
+export function getCenterGroupSessions(centerId?: string, groupName?: string): CenterGroupSession[] {
   const all = getStore<CenterGroupSession>(CENTER_KEYS.groupSessions);
-  const filtered = centerId ? all.filter(s => s.centerId === centerId) : all;
+  let filtered = centerId ? all.filter(s => s.centerId === centerId) : all;
+  if (groupName && groupName !== 'all') {
+    filtered = filtered.filter(s => s.groupName === groupName);
+  }
   return filtered.sort((a, b) => b.sessionNumber - a.sessionNumber || new Date(b.date).getTime() - new Date(a.date).getTime());
 }
 
