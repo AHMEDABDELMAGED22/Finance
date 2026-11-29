@@ -4,6 +4,7 @@ import { useState, useEffect, useMemo } from 'react';
 import * as db from '@/db/database';
 import { useApp } from '@/contexts/AppContext';
 import { formatCurrency, formatDate, getToday, getDaysUntil, getWalletIcon } from '@/lib/utils';
+import Link from 'next/link';
 import Modal from '@/components/Modal';
 import EditTransactionModal from '@/components/EditTransactionModal';
 
@@ -133,10 +134,11 @@ export default function Dashboard() {
       {/* Outstanding & Reserved & Center Owed */}
       <div className={`grid ${app.totalOwedToCenters > 0 ? 'grid-cols-3' : 'grid-cols-2'} gap-2`}>
         {app.outstandingPayments > 0 && (
-          <div className="bg-amber-50 rounded-xl p-3 border border-amber-200">
+          <Link href="/lessons" className="block bg-amber-50 rounded-xl p-3 border border-amber-200 active:scale-95 transition-transform">
             <p className="text-[11px] text-amber-800 font-medium mb-1 truncate">💸 مستحقات لم تُستلم</p>
             <p className="text-base font-bold text-amber-700">{formatCurrency(app.outstandingPayments)}</p>
-          </div>
+            <p className="text-[10px] text-amber-700 font-bold mt-0.5">تحصيل ›</p>
+          </Link>
         )}
         {app.totalOwedToCenters > 0 && (
           <div className="bg-orange-50 rounded-xl p-3 border border-orange-200">
