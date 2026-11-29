@@ -2,8 +2,9 @@
 
 import { useState, useMemo, useEffect } from 'react';
 import { useApp } from '@/contexts/AppContext';
-import { formatCurrency, formatDate, getToday, getMonthName, getWalletIcon } from '@/lib/utils';
+import { formatCurrency, formatDate, getToday, getMonthName, getWalletIcon, currentMonthKey, monthKeyOfDate, monthKeyLabel } from '@/lib/utils';
 import Modal from '@/components/Modal';
+import MonthNav from '@/components/MonthNav';
 
 export default function TransactionsPage() {
   const app = useApp();
@@ -13,21 +14,13 @@ export default function TransactionsPage() {
   const [showTransferModal, setShowTransferModal] = useState(false);
   const [showFab, setShowFab] = useState(false);
   const [editTxnId, setEditTxnId] = useState<string | null>(null);
-  const [curYear, setCurYear] = useState(2026);
-  const [curMonth, setCurMonth] = useState(0);
-
-  useEffect(() => {
-    const n = new Date();
-    setCurYear(n.getFullYear());
-    setCurMonth(n.getMonth());
-  }, []);
+  const [monthKey, setMonthKey] = useState<string>('');
+  useEffect(() => { setMonthKey(currentMonthKey()); }, []);
 
   const monthTransactions = useMemo(() => {
+    if (!monthKey) return [];
     return app.transactions
-      .filter(t => {
-        const d = new Date(t.date);
-        return d.getFullYear() === curYear && d.getMonth() === curMonth;
-      })
+      .filter(t => monthKey === 'all' || monthKeyOfDate(t.date) === monthKey)
       .sort((a, b) => {
         const dateDiff = new Date(b.date).getTime() - new Date(a.date).getTime();
         if (dateDiff !== 0) return dateDiff;
@@ -35,7 +28,20 @@ export default function TransactionsPage() {
         const aCreated = a.createdAt ? new Date(a.createdAt).getTime() : 0;
         return bCreated - aCreated;
       });
-  }, [app.transactions, curYear, curMonth]);
+  }, [app.transactions, monthKey]);
+
+  // الدخل والمصاريف والصافي لكل شهر (لجدول "كل الشهور")
+  const perMonth = useMemo(() => {
+    const map: Record<string, { income: number; expenses: number }> = {};
+    app.transactions.forEach(t => {
+      const k = monthKeyOfDate(t.date);
+      if (!k) return;
+      if (!map[k]) map[k] = { income: 0, expenses: 0 };
+      if (t.type === 'income') map[k].income += t.amount;
+      if (t.type === 'expense') map[k].expenses += t.amount;
+    });
+    return Object.entries(map).sort((a, b) => (a[0] < b[0] ? 1 : -1));
+  }, [app.transactions]);
 
   const filtered = filter === 'all' ? monthTransactions : monthTransactions.filter(t => t.type === filter);
 
@@ -79,6 +85,8 @@ export default function TransactionsPage() {
     <div className="px-4 pt-6 pb-24 space-y-4">
       <h1 className="text-xl font-bold text-gray-800">💸 المعاملات</h1>
 
+      <MonthNav monthKey={monthKey || currentMonthKey()} onChange={setMonthKey} />
+
       {/* Monthly Overview */}
       <div className="grid grid-cols-3 gap-2">
         <div className="bg-green-50 rounded-xl p-3 text-center border border-green-100">
@@ -94,6 +102,23 @@ export default function TransactionsPage() {
           <p className={`text-sm font-bold ${net >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>{formatCurrency(net)}</p>
         </div>
       </div>
+
+      {monthKey === 'all' && (
+        <div className="bg-white rounded-xl p-4 shadow-sm border border-gray-100 space-y-2">
+          <h3 className="text-sm font-bold text-gray-700">الدخل والمصاريف لكل شهر</h3>
+          {perMonth.map(([k, v]) => (
+            <button
+              key={k}
+              onClick={() => setMonthKey(k)}
+              className="w-full flex items-center justify-between text-xs bg-gray-50 rounded-lg px-3 py-2 active:scale-[0.99]"
+            >
+              <span className="font-bold text-gray-700">{monthKeyLabel(k)}</span>
+              <span className="text-green-600 font-bold">+{formatCurrency(v.income)}</span>
+              <span className="text-red-600 font-bold">-{formatCurrency(v.expenses)}</span>
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Expense Breakdown */}
       {expenseBreakdown.length > 0 && (
@@ -137,7 +162,7 @@ export default function TransactionsPage() {
       {groupedByDate.length === 0 ? (
         <div className="text-center py-12 text-gray-400">
           <p className="text-4xl mb-2">💸</p>
-          <p>لا توجد معاملات هذا الشهر</p>
+          <p>لا توجد معاملات في الفترة دي</p>
         </div>
       ) : (
         groupedByDate.map(([date, txns]) => (

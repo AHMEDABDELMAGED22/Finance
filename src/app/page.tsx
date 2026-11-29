@@ -3,16 +3,30 @@
 import { useState, useEffect, useMemo } from 'react';
 import * as db from '@/db/database';
 import { useApp } from '@/contexts/AppContext';
-import { formatCurrency, formatDate, getToday, getDaysUntil, getWalletIcon } from '@/lib/utils';
+import { formatCurrency, formatDate, getToday, getDaysUntil, getWalletIcon, currentMonthKey, monthKeyOfDate } from '@/lib/utils';
 import Link from 'next/link';
 import Modal from '@/components/Modal';
 import EditTransactionModal from '@/components/EditTransactionModal';
+import MonthNav from '@/components/MonthNav';
 
 export default function Dashboard() {
   const app = useApp();
   const [activeModal, setActiveModal] = useState<string | null>(null);
   const [editTxnId, setEditTxnId] = useState<string | null>(null);
   const [txnFilter, setTxnFilter] = useState<'all' | 'income' | 'expense'>('all');
+  const [summaryMonth, setSummaryMonth] = useState<string>('');
+  useEffect(() => { setSummaryMonth(currentMonthKey()); }, []);
+  const summaryTotals = useMemo(() => {
+    let income = 0;
+    let expenses = 0;
+    const key = summaryMonth || currentMonthKey();
+    app.transactions.forEach(t => {
+      if (key !== 'all' && monthKeyOfDate(t.date) !== key) return;
+      if (t.type === 'income') income += t.amount;
+      if (t.type === 'expense') expenses += t.amount;
+    });
+    return { income, expenses };
+  }, [app.transactions, summaryMonth]);
 
   useEffect(() => {
     app.refreshData();
@@ -114,20 +128,25 @@ export default function Dashboard() {
       </div>
 
       {/* Monthly Summary */}
+      <MonthNav monthKey={summaryMonth || currentMonthKey()} onChange={setSummaryMonth} />
       <div className="grid grid-cols-2 gap-3">
         <div className="bg-white rounded-xl p-4 shadow-sm border border-gray-100">
           <div className="flex items-center gap-2 mb-1">
             <span className="w-8 h-8 bg-green-50 rounded-lg flex items-center justify-center text-green-600">⬇️</span>
-            <span className="text-xs text-gray-500">الدخل هذا الشهر</span>
+            <span className="text-xs text-gray-500">
+              {(summaryMonth || currentMonthKey()) === currentMonthKey() ? 'الدخل هذا الشهر' : summaryMonth === 'all' ? 'إجمالي الدخل (كل الشهور)' : 'الدخل في الشهر ده'}
+            </span>
           </div>
-          <p className="text-lg font-bold text-green-600">{formatCurrency(app.monthlyIncome)}</p>
+          <p className="text-lg font-bold text-green-600">{formatCurrency(summaryTotals.income)}</p>
         </div>
         <div className="bg-white rounded-xl p-4 shadow-sm border border-gray-100">
           <div className="flex items-center gap-2 mb-1">
             <span className="w-8 h-8 bg-red-50 rounded-lg flex items-center justify-center text-red-600">⬆️</span>
-            <span className="text-xs text-gray-500">المصاريف هذا الشهر</span>
+            <span className="text-xs text-gray-500">
+              {(summaryMonth || currentMonthKey()) === currentMonthKey() ? 'المصاريف هذا الشهر' : summaryMonth === 'all' ? 'إجمالي المصاريف (كل الشهور)' : 'المصاريف في الشهر ده'}
+            </span>
           </div>
-          <p className="text-lg font-bold text-red-600">{formatCurrency(app.monthlyExpenses)}</p>
+          <p className="text-lg font-bold text-red-600">{formatCurrency(summaryTotals.expenses)}</p>
         </div>
       </div>
 

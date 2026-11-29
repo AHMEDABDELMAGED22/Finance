@@ -448,13 +448,14 @@ function CollectLessonModal({ lessonId, onClose }: { lessonId: string; onClose: 
   const app = useApp();
   const lesson = app.lessons.find(l => l.id === lessonId);
   const [walletId, setWalletId] = useState('wallet_cash');
+  const [receiptDate, setReceiptDate] = useState(getToday());
 
   if (!lesson) return null;
 
   const outstanding = Math.max(0, lesson.amountEarned - lesson.amountReceived);
 
   const handleSave = () => {
-    db.collectLessonRemaining(lessonId, walletId);
+    db.collectLessonRemaining(lessonId, walletId, receiptDate || getToday());
     app.refreshData();
     onClose();
   };
@@ -493,7 +494,19 @@ function CollectLessonModal({ lessonId, onClose }: { lessonId: string; onClose: 
           </div>
         </div>
 
-        <button onClick={handleSave} disabled={outstanding <= 0}
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1">تاريخ الاستلام</label>
+          <input
+            type="date"
+            value={receiptDate}
+            max={getToday()}
+            onChange={(e) => setReceiptDate(e.target.value)}
+            className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3 py-3 text-sm"
+          />
+          <p className="text-[11px] text-gray-400 mt-1">تقدر تختار أي يوم قديم. الفلوس هتتحسب على شهر التاريخ ده.</p>
+        </div>
+
+        <button onClick={handleSave} disabled={outstanding <= 0 || !receiptDate}
           className="w-full bg-emerald-600 text-white py-4 rounded-xl font-bold disabled:opacity-50 active:scale-[0.98]">
           تأكيد الاستلام
         </button>

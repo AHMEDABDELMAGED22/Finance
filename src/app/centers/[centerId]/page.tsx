@@ -6,6 +6,7 @@ import * as db from '@/db/database';
 import { formatCurrency, formatDate, getToday, getWalletIcon } from '@/lib/utils';
 import Modal from '@/components/Modal';
 import CenterSessionMeter from '@/components/CenterSessionMeter';
+import FaroukAttendance from '@/components/FaroukAttendance';
 import { useApp } from '@/contexts/AppContext';
 import { IncomeSource, CenterStudent, StudentSession, StudentPayment, CenterSettlement, CenterGroupSession, CenterCycleStats, CenterGroupCollection, Wallet, Transaction } from '@/db/types';
 
@@ -328,6 +329,10 @@ export default function CenterDetailPage() {
         onAddSession={() => setShowAddGroupSession(true)}
         onSettle={(isCenterPays || isFarouk) ? () => setShowSettlement(true) : undefined}
       />
+
+      {isFarouk && (
+        <FaroukAttendance centerId={centerId} students={students} onChanged={handleMutation} />
+      )}
 
       {/* Main Center Summary Card */}
       <div className={`rounded-2xl p-4 text-white shadow-lg ${

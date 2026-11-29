@@ -2,7 +2,7 @@
 
 import { useState, useRef } from 'react';
 import { useApp } from '@/contexts/AppContext';
-import { formatCurrency, getWalletIcon } from '@/lib/utils';
+import { formatCurrency, getWalletIcon, getToday } from '@/lib/utils';
 import Modal from '@/components/Modal';
 import * as db from '@/db/database';
 
@@ -40,7 +40,7 @@ export default function SettingsPage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `فلوسي-نسخة-احتياطية-${new Date().toISOString().split('T')[0]}.json`;
+    a.download = `فلوسي-نسخة-احتياطية-${getToday()}.json`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);

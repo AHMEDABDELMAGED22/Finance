@@ -25,8 +25,18 @@ export function formatDateShort(dateStr: string): string {
   }).format(date);
 }
 
+// YYYY-MM-DD بتوقيت القاهرة (مش UTC)
+export function toDateStr(date: Date): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Africa/Cairo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(date);
+}
+
 export function getToday(): string {
-  return new Date().toISOString().split('T')[0];
+  return toDateStr(new Date());
 }
 
 export function getCurrentMonth(): { year: number; month: number } {
@@ -92,4 +102,24 @@ export function getStatusLabel(status: string): string {
     case 'overdue': return 'متأخر';
     default: return status;
   }
+}
+
+// شهر الحركة من نص التاريخ YYYY-MM-DD مباشرة (من غير تحويل توقيت)
+export function monthKeyOfDate(dateStr: string): string {
+  return (dateStr || '').slice(0, 7); // 'YYYY-MM'
+}
+
+export function currentMonthKey(): string {
+  return getToday().slice(0, 7);
+}
+
+export function shiftMonthKey(key: string, delta: number): string {
+  const [y, m] = key.split('-').map(Number);
+  const d = new Date(Date.UTC(y, (m - 1) + delta, 1));
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+export function monthKeyLabel(key: string): string {
+  const [y, m] = key.split('-').map(Number);
+  return `${getMonthName(m - 1)} ${y}`;
 }

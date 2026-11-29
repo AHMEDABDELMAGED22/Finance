@@ -1,10 +1,11 @@
 // Database layer using localStorage for persistence
+import { toDateStr } from '@/lib/utils';
 import {
   Wallet, IncomeSource, Student, Lesson, Transaction,
   ExpenseCategory, Obligation, AppSettings,
   WalletType, TransactionType,
   CenterStudent, StudentSession, StudentPayment, CenterSettlement, CenterGroupSession, CenterCycleStats,
-  CenterGroupCollection, Holding
+  CenterGroupCollection, Holding, AttendanceRecord, AttendanceCollection
 } from './types';
 
 const STORAGE_KEYS = {
@@ -250,7 +251,7 @@ export function deleteLesson(id: string): void {
  * Settles whatever is still unpaid on a completed lesson: fills the received amount,
  * puts the money in the chosen wallet and books it as income.
  */
-export function collectLessonRemaining(lessonId: string, walletId: string): Lesson | null {
+export function collectLessonRemaining(lessonId: string, walletId: string, date?: string): Lesson | null {
   const lessons = getLessons();
   const idx = lessons.findIndex(l => l.id === lessonId);
   if (idx === -1) return null;
@@ -274,7 +275,7 @@ export function collectLessonRemaining(lessonId: string, walletId: string): Less
     incomeSourceId: lesson.incomeSourceId,
     lessonId: lesson.id,
     description: `درس: ${lesson.studentName || lesson.subject}`,
-    date: new Date().toISOString().split('T')[0],
+    date: date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : toDateStr(new Date()),
   });
 
   return lessons[idx];
@@ -533,7 +534,7 @@ function getNextDueDate(day: number): string {
   if (date <= now) {
     date = new Date(now.getFullYear(), now.getMonth() + 1, day);
   }
-  return date.toISOString().split('T')[0];
+  return toDateStr(date);
 }
 
 // ==================== Settings ====================
@@ -1264,4 +1265,165 @@ export function addGroupCollection(collection: Omit<CenterGroupCollection, 'id' 
 
 export function deleteGroupCollection(id: string): void {
   setStore(CENTER_KEYS.groupCollections, getStore<CenterGroupCollection>(CENTER_KEYS.groupCollections).filter(c => c.id !== id));
+}
+
+// ==================== Farouk quick attendance ====================
+
+const ATT_KEYS = {
+  records: 'mmm_att_records',
+  bases: 'mmm_att_bases',
+  collections: 'mmm_att_collections',
+} as const;
+
+/** Groups that share ONE session counter. Every other student counts on his own. */
+export const ATT_SHARED_GROUPS = [
+  'تانية بكالوريا عربي',
+  'تانية بكالوريا لغات',
+  'أولى ثانوي لغات',
+] as const;
+
+export function attendanceUnitKey(st: CenterStudent): string {
+  return (ATT_SHARED_GROUPS as readonly string[]).includes(st.group || '') ? `g:${st.group}` : `s:${st.id}`;
+}
+
+export function getAttendanceRecords(centerId: string, unitKey?: string): AttendanceRecord[] {
+  const all = getStore<AttendanceRecord>(ATT_KEYS.records).filter(r => r.centerId === centerId);
+  const list = unitKey ? all.filter(r => r.unitKey === unitKey) : all;
+  return list.sort((a, b) => a.sessionNumber - b.sessionNumber);
+}
+
+/** Number of sessions already done before the first recorded one (the starting count). */
+export function getAttendanceBase(centerId: string, unitKey: string): number {
+  const all = getStore<{ centerId: string; unitKey: string; base: number }>(ATT_KEYS.bases);
+  return all.find(b => b.centerId === centerId && b.unitKey === unitKey)?.base ?? 0;
+}
+
+export function setAttendanceBase(centerId: string, unitKey: string, base: number): void {
+  const all = getStore<{ centerId: string; unitKey: string; base: number }>(ATT_KEYS.bases);
+  const rest = all.filter(b => !(b.centerId === centerId && b.unitKey === unitKey));
+  rest.push({ centerId, unitKey, base: Math.max(0, Math.floor(base) || 0) });
+  setStore(ATT_KEYS.bases, rest);
+}
+
+/** The number the next session of this counter unit should get. */
+export function getNextAttendanceNumber(centerId: string, unitKey: string): number {
+  const recs = getAttendanceRecords(centerId, unitKey);
+  const lastRec = recs.length ? Math.max(...recs.map(r => r.sessionNumber)) : 0;
+  return Math.max(getAttendanceBase(centerId, unitKey), lastRec) + 1;
+}
+
+function attendanceRateOf(st: CenterStudent | undefined, centerId: string): number {
+  if (st?.ratePerLesson) return st.ratePerLesson;
+  if (st?.monthlyRate) return st.monthlyRate / 8;
+  return getIncomeSources().find(s => s.id === centerId)?.ratePerLesson ?? 0;
+}
+
+/**
+ * Saves one session: one attendance record, plus one completed StudentSession per present
+ * student (so the per-student ledger and earned totals stay consistent with the old screens).
+ */
+export function saveAttendance(input: {
+  centerId: string; unitKey: string; sessionNumber: number; date: string;
+  presentStudentIds: string[]; absentStudentIds: string[];
+}): AttendanceRecord {
+  const rec: AttendanceRecord = { ...input, id: generateId(), createdAt: new Date().toISOString() };
+  const all = getStore<AttendanceRecord>(ATT_KEYS.records);
+  all.push(rec);
+  setStore(ATT_KEYS.records, all);
+
+  const students = getCenterStudents(input.centerId);
+  const sessions = getStore<StudentSession>(CENTER_KEYS.sessions);
+  input.presentStudentIds.forEach(stId => {
+    const st = students.find(s => s.id === stId);
+    sessions.push({
+      id: generateId(),
+      studentId: stId,
+      centerId: input.centerId,
+      date: input.date,
+      status: 'completed',
+      amountEarned: attendanceRateOf(st, input.centerId),
+      notes: `حضور - حصة رقم ${input.sessionNumber}`,
+      attendanceId: rec.id,
+      createdAt: new Date().toISOString(),
+    });
+  });
+  setStore(CENTER_KEYS.sessions, sessions);
+  return rec;
+}
+
+export function deleteAttendance(id: string): void {
+  setStore(ATT_KEYS.records, getStore<AttendanceRecord>(ATT_KEYS.records).filter(r => r.id !== id));
+  setStore(CENTER_KEYS.sessions, getStore<StudentSession>(CENTER_KEYS.sessions).filter(s => s.attendanceId !== id));
+}
+
+export function getAttendanceCollections(centerId: string, unitKey?: string): AttendanceCollection[] {
+  const all = getStore<AttendanceCollection>(ATT_KEYS.collections).filter(c => c.centerId === centerId);
+  return unitKey ? all.filter(c => c.unitKey === unitKey) : all;
+}
+
+export function addAttendanceCollection(input: { centerId: string; unitKey: string; upToSession: number; date: string; notes?: string }): AttendanceCollection {
+  const c: AttendanceCollection = { ...input, id: generateId(), createdAt: new Date().toISOString() };
+  const all = getStore<AttendanceCollection>(ATT_KEYS.collections);
+  all.push(c);
+  setStore(ATT_KEYS.collections, all);
+  return c;
+}
+
+export function deleteAttendanceCollection(id: string): void {
+  setStore(ATT_KEYS.collections, getStore<AttendanceCollection>(ATT_KEYS.collections).filter(c => c.id !== id));
+}
+
+export interface AttendanceCycleRow {
+  cycleNumber: number;
+  sessions: number;
+  firstSession: number;
+  lastSession: number;
+  gross: number;
+  centerShare: number;
+  myShare: number;
+  /** true when every session of this cycle is covered by a collection marker. */
+  collected: boolean;
+  /** Sessions of this cycle that are not collected yet. */
+  uncollectedSessions: number;
+  uncollectedGross: number;
+  uncollectedMyShare: number;
+}
+
+/** Cycle-by-cycle view of one counter unit: what was given, what is collected, what is still outstanding. */
+export function getAttendanceCycles(centerId: string, unitKey: string): AttendanceCycleRow[] {
+  const recs = getAttendanceRecords(centerId, unitKey);
+  const students = getCenterStudents(centerId);
+  const covered = Math.max(0, ...getAttendanceCollections(centerId, unitKey).map(c => c.upToSession));
+  const rate = getIncomeSources().find(s => s.id === centerId)?.commissionRate ?? 0;
+  const round = (n: number) => Math.round(n * 100) / 100;
+  const map = new Map<number, AttendanceCycleRow>();
+  recs.forEach(r => {
+    const cyc = Math.max(1, Math.ceil(r.sessionNumber / 8));
+    const gross = r.presentStudentIds.reduce((s, id) => s + attendanceRateOf(students.find(x => x.id === id), centerId), 0);
+    const row = map.get(cyc) || {
+      cycleNumber: cyc, sessions: 0, firstSession: r.sessionNumber, lastSession: r.sessionNumber,
+      gross: 0, centerShare: 0, myShare: 0, collected: true,
+      uncollectedSessions: 0, uncollectedGross: 0, uncollectedMyShare: 0,
+    };
+    row.sessions += 1;
+    row.firstSession = Math.min(row.firstSession, r.sessionNumber);
+    row.lastSession = Math.max(row.lastSession, r.sessionNumber);
+    row.gross += gross;
+    if (r.sessionNumber > covered) {
+      row.collected = false;
+      row.uncollectedSessions += 1;
+      row.uncollectedGross += gross;
+    }
+    map.set(cyc, row);
+  });
+  return Array.from(map.values())
+    .map(r => ({
+      ...r,
+      gross: round(r.gross),
+      centerShare: round(r.gross * rate / 100),
+      myShare: round(r.gross * (100 - rate) / 100),
+      uncollectedGross: round(r.uncollectedGross),
+      uncollectedMyShare: round(r.uncollectedGross * (100 - rate) / 100),
+    }))
+    .sort((a, b) => a.cycleNumber - b.cycleNumber);
 }

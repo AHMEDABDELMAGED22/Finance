@@ -145,6 +145,8 @@ export interface StudentSession {
   status: 'completed' | 'cancelled' | 'postponed';
   amountEarned: number;
   notes?: string;
+  /** Set when this session was created by the quick attendance screen. */
+  attendanceId?: string;
   createdAt: string;
 }
 
@@ -245,6 +247,30 @@ export interface CenterGroupCollection {
   grossAmount: number;
   /** His share of it, which the center pays him. */
   myShare: number;
+  notes?: string;
+  createdAt: string;
+}
+
+/** One attendance session saved from the quick attendance screen (Farouk). */
+export interface AttendanceRecord {
+  id: string;
+  centerId: string;
+  /** 'g:<group name>' for a shared group counter, 's:<studentId>' for an individual counter. */
+  unitKey: string;
+  sessionNumber: number;
+  date: string;
+  presentStudentIds: string[];
+  absentStudentIds: string[];
+  createdAt: string;
+}
+
+/** "I collected everything up to this session" marker for a counter unit. Tracking only, no wallet movement. */
+export interface AttendanceCollection {
+  id: string;
+  centerId: string;
+  unitKey: string;
+  upToSession: number;
+  date: string;
   notes?: string;
   createdAt: string;
 }

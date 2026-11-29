@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { useApp } from '@/contexts/AppContext';
-import { formatCurrency, formatDate, getToday, getDaysUntil } from '@/lib/utils';
+import { formatCurrency, formatDate, getToday, getDaysUntil, toDateStr } from '@/lib/utils';
 import Modal from '@/components/Modal';
 
 export default function ObligationsPage() {
@@ -30,7 +30,7 @@ export default function ObligationsPage() {
       app.addObligation({
         name: ob.name, nameAr: ob.nameAr,
         totalAmount: ob.totalAmount, reservedAmount: 0,
-        dueDate: nextDate.toISOString().split('T')[0],
+        dueDate: toDateStr(nextDate),
         isRecurring: true, recurringDay: ob.recurringDay,
         status: 'active',
       });
@@ -433,7 +433,7 @@ function PayInstallmentModal({ obligationId, onClose }: { obligationId: string; 
     app.updateObligation(ob.id, {
       paidInstallments: newPaid,
       reservedAmount: Math.max(0, ob.reservedAmount - amt),
-      dueDate: nextDue.toISOString().split('T')[0],
+      dueDate: toDateStr(nextDue),
       status: newPaid >= totalInst ? 'completed' : 'active',
     });
     onClose();
