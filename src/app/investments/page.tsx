@@ -103,6 +103,18 @@ function timeLabel(iso: string): string {
   return new Intl.DateTimeFormat('ar-EG', { hour: '2-digit', minute: '2-digit' }).format(d);
 }
 
+function dateTimeLabel(iso: string): string {
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '';
+  return new Intl.DateTimeFormat('ar-EG', {
+    timeZone: 'Africa/Cairo',
+    day: 'numeric',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(d);
+}
+
 export default function InvestmentsPage() {
   const [holdings, setHoldings] = useState<Holding[]>([]);
   const [rates, setRates] = useState<MarketRates | null>(null);
@@ -242,6 +254,19 @@ export default function InvestmentsPage() {
           <PriceChip label="دولار" value={rates?.usdEgp ?? null} decimals={2} />
           <PriceChip label="جنيه ذهب" value={poundResale} />
           <PriceChip label="ذهب 21 (جرام)" value={rates?.gold21 ?? null} />
+        </div>
+
+        <div className="mt-2 bg-amber-50 border border-amber-100 rounded-xl px-3 py-2">
+          <div className="flex items-center justify-between">
+            <p className="text-[11px] font-medium text-amber-800">🌍 الأونصة عالميا (دولار)</p>
+            <p className="text-sm font-bold text-amber-900" dir="ltr">
+              {rates?.goldOunceUsd != null ? `$${new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(rates.goldOunceUsd)}` : '—'}
+            </p>
+          </div>
+          <p className="text-[10px] text-amber-700 mt-0.5">
+            سعر الذهب العالمي (XAU/USD) للأونصة التروي — المصدر: Swissquote (سعر فوري)
+            {rates?.goldOunceAt ? ` — ${dateTimeLabel(rates.goldOunceAt)}` : ''}
+          </p>
         </div>
 
         {rates?.gold21 != null && (

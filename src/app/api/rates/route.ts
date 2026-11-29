@@ -60,6 +60,23 @@ async function fromDaleelak(rates: MarketRates): Promise<boolean> {
   return rates.usdEgp !== null || rates.gold21 !== null;
 }
 
+/**
+ * World spot gold (XAU/USD) in USD per troy ounce, as the mid of Swissquote's public bid/ask quote.
+ * This is a spot (interbank) quote, close to Kitco / goldprice.org, not a futures price.
+ */
+async function fromGoldOunce(rates: MarketRates): Promise<boolean> {
+  const feed = await getJson('https://forex-data-feed.swissquote.com/public-quotes/bboquotes/instrument/XAU/USD');
+  const platform = Array.isArray(feed) ? feed.find((f: any) => f?.topo?.platform === 'SwissquoteCapitalMarkets') ?? feed[0] : null;
+  const quote = platform?.spreadProfilePrices?.find((p: any) => p?.spreadProfile === 'premium') ?? platform?.spreadProfilePrices?.[0];
+  const bid = num(quote?.bid);
+  const ask = num(quote?.ask);
+  if (bid === null || ask === null || ask < bid || ask - bid > 5) return false;
+  rates.goldOunceUsd = Math.round(((bid + ask) / 2) * 100) / 100;
+  const ts = typeof platform?.ts === 'number' ? new Date(platform.ts) : new Date();
+  rates.goldOunceAt = isNaN(ts.getTime()) ? new Date().toISOString() : ts.toISOString();
+  return true;
+}
+
 /** Fallback: world spot gold in EGP per gram (24k). */
 async function fromSpot(rates: MarketRates): Promise<boolean> {
   const spot = await getJson('https://xaus.com/api/v1/spot?currency=EGP&unit=gram');
@@ -95,12 +112,21 @@ export async function GET() {
     gold21: null,
     gold24: null,
     gold18: null,
+    goldOunceUsd: null,
+    goldOunceAt: null,
     source: '',
     updatedAt: new Date().toISOString(),
   };
 
   const used: string[] = [];
   let fromMarket = false;
+
+  // The world ounce price is separate from the Egyptian prices: if it fails, nothing else changes.
+  try {
+    await fromGoldOunce(rates);
+  } catch {
+    // leave goldOunceUsd as null
+  }
 
   try {
     fromMarket = await fromDaleelak(rates);

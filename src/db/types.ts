@@ -235,6 +235,10 @@ export interface MarketRates {
   /** Where the numbers came from, for the "source" line in the UI. */
   source: string;
   updatedAt: string;
+  /** World spot gold, USD per troy ounce (Swissquote public XAU/USD quote, mid of bid/ask). Null when the feed is down. */
+  goldOunceUsd?: number | null;
+  /** Timestamp of that quote (ISO). */
+  goldOunceAt?: string | null;
 }
 
 /** One cycle the center collected from a group and owes him a share of. */
