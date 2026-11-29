@@ -280,6 +280,45 @@ export function collectLessonRemaining(lessonId: string, walletId: string): Less
   return lessons[idx];
 }
 
+/**
+ * Settles the outstanding money on many completed lessons at once, the way a school
+ * pays one transfer for several students. The wallet moves once with the total, and
+ * each lesson keeps its own income entry so deleting a lesson still reverses its own money.
+ */
+export function collectLessonsBulk(lessonIds: string[], walletId: string, date: string, description: string): number {
+  const lessons = getLessons();
+  const wanted = new Set(lessonIds);
+  const settled: { lesson: Lesson; outstanding: number }[] = [];
+
+  const updated = lessons.map(l => {
+    if (!wanted.has(l.id)) return l;
+    const outstanding = Math.max(0, l.amountEarned - l.amountReceived);
+    if (outstanding <= 0) return l;
+    settled.push({ lesson: l, outstanding });
+    return { ...l, amountReceived: l.amountEarned, paymentWalletId: walletId, updatedAt: new Date().toISOString() };
+  });
+
+  const total = settled.reduce((sum, s) => sum + s.outstanding, 0);
+  if (total <= 0) return 0;
+
+  setStore(STORAGE_KEYS.lessons, updated);
+  adjustWalletBalance(walletId, total);
+
+  settled.forEach(({ lesson, outstanding }) => {
+    addTransaction({
+      type: 'income',
+      amount: outstanding,
+      walletId,
+      incomeSourceId: lesson.incomeSourceId,
+      lessonId: lesson.id,
+      description: `${description}: ${lesson.studentName || lesson.subject}`,
+      date,
+    });
+  });
+
+  return total;
+}
+
 // ==================== Transactions ====================
 
 export function getTransactions(): Transaction[] {

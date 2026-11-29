@@ -12,6 +12,7 @@ export default function LessonsPage() {
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingLesson, setEditingLesson] = useState<string | null>(null);
   const [collectingLesson, setCollectingLesson] = useState<string | null>(null);
+  const [showAcademyModal, setShowAcademyModal] = useState(false);
   const [curYear, setCurYear] = useState(2026);
   const [curMonth, setCurMonth] = useState(0);
 
@@ -84,6 +85,13 @@ export default function LessonsPage() {
           + إضافة درس
         </button>
       </div>
+
+      {app.outstandingPayments > 0 && (
+        <button onClick={() => setShowAcademyModal(true)}
+          className="w-full bg-amber-500 hover:bg-amber-600 text-white py-3 rounded-xl text-sm font-bold active:scale-[0.98] shadow-sm flex items-center justify-center gap-2">
+          استلمت من الأكاديمية (دفعة واحدة)
+        </button>
+      )}
 
       {/* Month Summary */}
       <div className="bg-white rounded-xl p-4 shadow-sm border border-gray-100">
@@ -225,6 +233,11 @@ export default function LessonsPage() {
       {/* Collect the rest of a lesson's money */}
       {collectingLesson && (
         <CollectLessonModal lessonId={collectingLesson} onClose={() => setCollectingLesson(null)} />
+      )}
+
+      {/* Collect everything an academy owes in one transfer */}
+      {showAcademyModal && (
+        <CollectFromAcademyModal onClose={() => setShowAcademyModal(false)} />
       )}
     </div>
   );
@@ -483,6 +496,121 @@ function CollectLessonModal({ lessonId, onClose }: { lessonId: string; onClose: 
         <button onClick={handleSave} disabled={outstanding <= 0}
           className="w-full bg-emerald-600 text-white py-4 rounded-xl font-bold disabled:opacity-50 active:scale-[0.98]">
           تأكيد الاستلام
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+// ============== Collect one transfer that covers many lessons ==============
+function CollectFromAcademyModal({ onClose }: { onClose: () => void }) {
+  const app = useApp();
+  const [walletId, setWalletId] = useState('wallet_cash');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+
+  // Every source that still has unpaid lessons, with how much is left on it.
+  const openSources = useMemo(() => {
+    return app.incomeSources
+      .map(src => {
+        const open = app.lessons.filter(l => l.incomeSourceId === src.id && l.status === 'completed' && l.amountEarned > l.amountReceived);
+        const amount = open.reduce((sum, l) => sum + (l.amountEarned - l.amountReceived), 0);
+        return { id: src.id, name: src.nameAr, type: src.type, count: open.length, amount };
+      })
+      .filter(s => s.count > 0);
+  }, [app.incomeSources, app.lessons]);
+
+  // Default: the sources the academy pays for (online), otherwise everything unpaid.
+  const [selected, setSelected] = useState<string[]>(() => {
+    const online = openSources.filter(s => s.type === 'online').map(s => s.id);
+    return online.length > 0 ? online : openSources.map(s => s.id);
+  });
+
+  const included = app.lessons.filter(l =>
+    l.status === 'completed' &&
+    l.amountEarned > l.amountReceived &&
+    selected.includes(l.incomeSourceId) &&
+    (!from || l.date >= from) &&
+    (!to || l.date <= to)
+  );
+  const total = included.reduce((sum, l) => sum + (l.amountEarned - l.amountReceived), 0);
+
+  const toggle = (id: string) =>
+    setSelected(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
+
+  const handleSave = () => {
+    if (total <= 0) return;
+    db.collectLessonsBulk(included.map(l => l.id), walletId, getToday(), 'استلام من الأكاديمية');
+    app.refreshData();
+    onClose();
+  };
+
+  return (
+    <Modal isOpen={true} onClose={onClose} title="استلام من الأكاديمية">
+      <div className="space-y-4">
+        <p className="text-xs text-gray-500 leading-4">
+          اختار الجهات اللي الأكاديمية بتدفع عنها، وكل درس لسه فيه باقي هيتقفل مرة واحدة.
+        </p>
+
+        <div>
+          <div className="flex items-center justify-between mb-1">
+            <label className="block text-sm font-medium text-gray-700">الجهات / المجموعات</label>
+            <button onClick={() => setSelected(selected.length === openSources.length ? [] : openSources.map(s => s.id))}
+              className="text-[11px] text-emerald-600 font-bold">
+              {selected.length === openSources.length ? 'إلغاء الكل' : 'تحديد الكل'}
+            </button>
+          </div>
+          <div className="space-y-1.5 max-h-52 overflow-y-auto">
+            {openSources.map(s => {
+              const on = selected.includes(s.id);
+              return (
+                <button key={s.id} onClick={() => toggle(s.id)}
+                  className={`w-full flex items-center justify-between p-2.5 rounded-xl border text-xs text-right ${on ? 'bg-emerald-50 border-emerald-300' : 'bg-gray-50 border-gray-200'}`}>
+                  <span className="flex items-center gap-2">
+                    <span className={`w-4 h-4 rounded border flex items-center justify-center ${on ? 'bg-emerald-600 border-emerald-600 text-white' : 'border-gray-300'}`}>{on ? '✓' : ''}</span>
+                    <span className="font-bold text-gray-700">{s.name}</span>
+                  </span>
+                  <span className="text-gray-500">{s.count} درس · {formatCurrency(s.amount)}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1">من تاريخ / إلى تاريخ (اختياري)</label>
+          <div className="grid grid-cols-2 gap-2">
+            <input type="date" value={from} onChange={e => setFrom(e.target.value)}
+              className="w-full p-2.5 border border-gray-200 rounded-xl text-xs outline-none" />
+            <input type="date" value={to} onChange={e => setTo(e.target.value)}
+              className="w-full p-2.5 border border-gray-200 rounded-xl text-xs outline-none" />
+          </div>
+          <p className="text-[11px] text-gray-400 mt-1">سيبهم فاضيين لو عايز كل اللي لسه متحصلش.</p>
+        </div>
+
+        <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 flex items-center justify-between">
+          <div>
+            <p className="text-[11px] text-amber-800">هتستلم دلوقتي ({included.length} درس)</p>
+            <p className="text-xl font-extrabold text-amber-700">{formatCurrency(total)}</p>
+          </div>
+          <span className="text-2xl">💵</span>
+        </div>
+
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1">الفلوس داخلة على محفظة</label>
+          <div className="grid grid-cols-3 gap-2">
+            {app.wallets.map(w => (
+              <button key={w.id} onClick={() => setWalletId(w.id)}
+                className={`p-2.5 rounded-xl text-center text-xs font-medium transition-colors ${walletId === w.id ? 'bg-emerald-500 text-white' : 'bg-gray-100 text-gray-600'}`}>
+                <span className="text-sm block">{getWalletIcon(w.type)}</span>{w.name}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <button onClick={handleSave} disabled={total <= 0}
+          className="w-full bg-emerald-600 text-white py-4 rounded-xl font-bold disabled:opacity-50 active:scale-[0.98]">
+          تأكيد استلام {formatCurrency(total)}
         </button>
       </div>
     </Modal>
