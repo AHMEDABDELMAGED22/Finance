@@ -246,6 +246,40 @@ export function deleteLesson(id: string): void {
   setStore(STORAGE_KEYS.lessons, lessons.filter(l => l.id !== id));
 }
 
+/**
+ * Settles whatever is still unpaid on a completed lesson: fills the received amount,
+ * puts the money in the chosen wallet and books it as income.
+ */
+export function collectLessonRemaining(lessonId: string, walletId: string): Lesson | null {
+  const lessons = getLessons();
+  const idx = lessons.findIndex(l => l.id === lessonId);
+  if (idx === -1) return null;
+  const lesson = lessons[idx];
+  const outstanding = Math.max(0, lesson.amountEarned - lesson.amountReceived);
+  if (outstanding <= 0) return lesson;
+
+  lessons[idx] = {
+    ...lesson,
+    amountReceived: lesson.amountEarned,
+    paymentWalletId: walletId,
+    updatedAt: new Date().toISOString(),
+  };
+  setStore(STORAGE_KEYS.lessons, lessons);
+
+  adjustWalletBalance(walletId, outstanding);
+  addTransaction({
+    type: 'income',
+    amount: outstanding,
+    walletId,
+    incomeSourceId: lesson.incomeSourceId,
+    lessonId: lesson.id,
+    description: `درس: ${lesson.studentName || lesson.subject}`,
+    date: new Date().toISOString().split('T')[0],
+  });
+
+  return lessons[idx];
+}
+
 // ==================== Transactions ====================
 
 export function getTransactions(): Transaction[] {

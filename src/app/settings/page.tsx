@@ -4,6 +4,7 @@ import { useState, useRef } from 'react';
 import { useApp } from '@/contexts/AppContext';
 import { formatCurrency, getWalletIcon } from '@/lib/utils';
 import Modal from '@/components/Modal';
+import * as db from '@/db/database';
 
 export default function SettingsPage() {
   const app = useApp();
@@ -119,7 +120,11 @@ export default function SettingsPage() {
 
       {/* Income Sources */}
       <section>
-        <h2 className="text-base font-bold text-gray-700 mb-3">📊 مصادر الدخل</h2>
+        <div className="flex items-center justify-between mb-3">
+          <h2 className="text-base font-bold text-gray-700">📊 مصادر الدخل</h2>
+          <button onClick={() => setShowSourceModal(true)}
+            className="text-sm text-emerald-600 font-medium">+ إضافة</button>
+        </div>
         <div className="space-y-2">
           {app.incomeSources.map(s => {
             const typeLabels: Record<string, string> = {
@@ -218,6 +223,9 @@ export default function SettingsPage() {
 
       {/* Add Category Modal */}
       <AddCategoryModal isOpen={showCategoryModal} onClose={() => setShowCategoryModal(false)} />
+
+      {/* Add Income Source Modal */}
+      <AddSourceModal isOpen={showSourceModal} onClose={() => setShowSourceModal(false)} />
     </div>
   );
 }
@@ -258,6 +266,111 @@ function AddCategoryModal({ isOpen, onClose }: { isOpen: boolean; onClose: () =>
         <button onClick={handleSave} disabled={!name}
           className="w-full bg-emerald-600 text-white py-4 rounded-xl font-bold disabled:opacity-50">
           إضافة التصنيف
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+function AddSourceModal({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
+  const app = useApp();
+  const [nameAr, setNameAr] = useState('');
+  const [type, setType] = useState<'center_student_pays' | 'center_pays' | 'self_collect' | 'online'>('self_collect');
+  const [schedule, setSchedule] = useState<'per_lesson' | 'monthly' | 'bimonthly' | 'package' | 'irregular'>('per_lesson');
+  const [rate, setRate] = useState('');
+  const [commission, setCommission] = useState('');
+  const [roomRental, setRoomRental] = useState('');
+
+  const isCenter = type === 'center_student_pays' || type === 'center_pays';
+  const rateNum = parseFloat(rate) || 0;
+
+  const handleSave = () => {
+    if (!nameAr.trim()) return;
+    const commissionNum = commission.trim() !== '' ? parseFloat(commission) : (type === 'center_student_pays' ? 20 : type === 'center_pays' ? 25 : 0);
+    db.addIncomeSource({
+      name: nameAr.trim(),
+      nameAr: nameAr.trim(),
+      type,
+      paymentSchedule: schedule,
+      commissionRate: isCenter ? commissionNum : 0,
+      ratePerLesson: schedule === 'per_lesson' ? rateNum : undefined,
+      monthlyRate: schedule === 'monthly' || schedule === 'bimonthly' ? rateNum : undefined,
+      roomRental: roomRental.trim() !== '' ? parseFloat(roomRental) : undefined,
+      isActive: true,
+    });
+    app.refreshData();
+    setNameAr(''); setRate(''); setCommission(''); setRoomRental('');
+    onClose();
+  };
+
+  return (
+    <Modal isOpen={isOpen} onClose={onClose} title="إضافة مصدر دخل">
+      <div className="space-y-4">
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1">الاسم</label>
+          <input type="text" value={nameAr} onChange={e => setNameAr(e.target.value)} placeholder="مثال: سنتر النور"
+            className="w-full p-3 border border-gray-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-emerald-500" autoFocus />
+        </div>
+
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1">النوع</label>
+          <div className="grid grid-cols-2 gap-2">
+            {[
+              { v: 'self_collect' as const, l: 'تحصيل ذاتي' },
+              { v: 'center_student_pays' as const, l: 'سنتر — الطالب يدفع' },
+              { v: 'center_pays' as const, l: 'سنتر — السنتر يدفع' },
+              { v: 'online' as const, l: 'أونلاين' },
+            ].map(t => (
+              <button key={t.v} onClick={() => setType(t.v)}
+                className={`p-2.5 rounded-xl text-xs font-bold ${type === t.v ? 'bg-emerald-600 text-white' : 'bg-gray-100 text-gray-600'}`}>
+                {t.l}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1">طريقة الحساب</label>
+          <div className="grid grid-cols-3 gap-2">
+            {[
+              { v: 'per_lesson' as const, l: 'بالحصة' },
+              { v: 'monthly' as const, l: 'شهري' },
+              { v: 'bimonthly' as const, l: 'نصف شهري' },
+            ].map(t => (
+              <button key={t.v} onClick={() => setSchedule(t.v)}
+                className={`p-2.5 rounded-xl text-xs font-bold ${schedule === t.v ? 'bg-emerald-600 text-white' : 'bg-gray-100 text-gray-600'}`}>
+                {t.l}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1">
+            {schedule === 'per_lesson' ? 'سعر الحصة (ج.م)' : 'المبلغ الشهري (ج.م)'}
+          </label>
+          <input type="number" value={rate} onChange={e => setRate(e.target.value)} placeholder="0"
+            className="w-full p-3 border border-gray-200 rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-emerald-500" />
+        </div>
+
+        {isCenter && (
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">نسبة السنتر %</label>
+            <input type="number" value={commission} onChange={e => setCommission(e.target.value)}
+              placeholder={type === 'center_pays' ? '25' : '20'}
+              className="w-full p-3 border border-gray-200 rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-emerald-500" />
+          </div>
+        )}
+
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1">إيجار القاعة لكل حصة (اختياري)</label>
+          <input type="number" value={roomRental} onChange={e => setRoomRental(e.target.value)} placeholder="0"
+            className="w-full p-3 border border-gray-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-emerald-500" />
+        </div>
+
+        <button onClick={handleSave} disabled={!nameAr.trim()}
+          className="w-full bg-emerald-600 text-white py-4 rounded-xl font-bold disabled:opacity-50">
+          إضافة المصدر
         </button>
       </div>
     </Modal>

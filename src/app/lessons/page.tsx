@@ -4,12 +4,14 @@ import { useState, useMemo, useEffect } from 'react';
 import { useApp } from '@/contexts/AppContext';
 import { formatCurrency, formatDate, getToday, getWalletIcon, getStatusLabel, getStatusColor } from '@/lib/utils';
 import Modal from '@/components/Modal';
+import * as db from '@/db/database';
 
 export default function LessonsPage() {
   const app = useApp();
   const [filterSource, setFilterSource] = useState('all');
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingLesson, setEditingLesson] = useState<string | null>(null);
+  const [collectingLesson, setCollectingLesson] = useState<string | null>(null);
   const [curYear, setCurYear] = useState(2026);
   const [curMonth, setCurMonth] = useState(0);
 
@@ -194,6 +196,14 @@ export default function LessonsPage() {
                         {outstanding > 0 && (
                           <p className="text-xs text-amber-600">باقي: {formatCurrency(outstanding)}</p>
                         )}
+                        {outstanding > 0 && (
+                          <button
+                            onClick={(e) => { e.stopPropagation(); setCollectingLesson(lesson.id); }}
+                            className="mt-1.5 bg-emerald-600 text-white text-[11px] font-bold px-2.5 py-1.5 rounded-lg active:scale-95"
+                          >
+                            💵 استلمت الباقي
+                          </button>
+                        )}
                       </>
                     )}
                   </div>
@@ -210,6 +220,11 @@ export default function LessonsPage() {
       {/* Edit Modal */}
       {editingLesson && (
         <EditLessonModal lessonId={editingLesson} onClose={() => setEditingLesson(null)} />
+      )}
+
+      {/* Collect the rest of a lesson's money */}
+      {collectingLesson && (
+        <CollectLessonModal lessonId={collectingLesson} onClose={() => setCollectingLesson(null)} />
       )}
     </div>
   );
@@ -409,6 +424,65 @@ function EditLessonModal({ lessonId, onClose }: { lessonId: string; onClose: () 
         <button onClick={handleDelete}
           className={`w-full py-3 rounded-xl font-bold text-base transition-all ${confirmDelete ? 'bg-red-600 text-white' : 'bg-red-50 text-red-600 border border-red-200'}`}>
           {confirmDelete ? 'تأكيد الحذف' : '🗑️ حذف الدرس'}
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+// ============== Collect the remaining amount of a lesson ==============
+function CollectLessonModal({ lessonId, onClose }: { lessonId: string; onClose: () => void }) {
+  const app = useApp();
+  const lesson = app.lessons.find(l => l.id === lessonId);
+  const [walletId, setWalletId] = useState('wallet_cash');
+
+  if (!lesson) return null;
+
+  const outstanding = Math.max(0, lesson.amountEarned - lesson.amountReceived);
+
+  const handleSave = () => {
+    db.collectLessonRemaining(lessonId, walletId);
+    app.refreshData();
+    onClose();
+  };
+
+  return (
+    <Modal isOpen={true} onClose={onClose} title="💵 استلام الباقي">
+      <div className="space-y-4">
+        <div className="bg-gray-50 rounded-xl p-3 space-y-1.5 text-sm">
+          <div className="flex justify-between">
+            <span className="text-gray-500">الطالب</span>
+            <span className="font-medium">{lesson.studentName || lesson.subject}</span>
+          </div>
+          <div className="flex justify-between">
+            <span className="text-gray-500">المستحق</span>
+            <span className="font-bold text-green-600">{formatCurrency(lesson.amountEarned)}</span>
+          </div>
+          <div className="flex justify-between">
+            <span className="text-gray-500">المستلم قبل كده</span>
+            <span className="font-bold text-blue-600">{formatCurrency(lesson.amountReceived)}</span>
+          </div>
+          <div className="flex justify-between border-t border-gray-200 pt-1.5">
+            <span className="font-bold text-gray-700">هتستلم دلوقتي</span>
+            <span className="font-extrabold text-amber-600">{formatCurrency(outstanding)}</span>
+          </div>
+        </div>
+
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1">الفلوس داخلة على محفظة</label>
+          <div className="grid grid-cols-3 gap-2">
+            {app.wallets.map(w => (
+              <button key={w.id} onClick={() => setWalletId(w.id)}
+                className={`p-2.5 rounded-xl text-center text-xs font-medium transition-colors ${walletId === w.id ? 'bg-emerald-500 text-white' : 'bg-gray-100 text-gray-600'}`}>
+                <span className="text-sm block">{getWalletIcon(w.type)}</span>{w.name}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <button onClick={handleSave} disabled={outstanding <= 0}
+          className="w-full bg-emerald-600 text-white py-4 rounded-xl font-bold disabled:opacity-50 active:scale-[0.98]">
+          تأكيد الاستلام
         </button>
       </div>
     </Modal>
