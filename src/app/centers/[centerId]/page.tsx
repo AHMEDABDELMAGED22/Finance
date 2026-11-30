@@ -274,6 +274,30 @@ export default function CenterDetailPage() {
 
   if (!mounted || !source) return null;
 
+  const rateBox = (
+    <div className="bg-white rounded-xl border border-gray-100 shadow-sm px-3 py-2 flex items-center justify-between">
+        <div>
+          <p className="text-xs font-bold text-gray-700">نسبة السنتر</p>
+          <p className="text-[10px] text-gray-400">تُطبق على الدفعات الجديدة فقط</p>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <input
+            type="number"
+            value={rateInput}
+            onChange={e => setRateInput(e.target.value)}
+            className="w-16 p-2 border border-gray-200 rounded-lg text-center text-sm font-bold outline-none focus:ring-1 focus:ring-emerald-500"
+          />
+          <span className="text-sm text-gray-500 font-bold">%</span>
+          <button
+            onClick={() => { db.updateIncomeSource(centerId, { commissionRate: parseFloat(rateInput) || 0 }); handleMutation(); }}
+            className="bg-emerald-600 text-white px-3 py-2 rounded-lg text-xs font-bold active:scale-95"
+          >
+            حفظ
+          </button>
+        </div>
+      </div>
+  );
+
   return (
     <div className="px-4 pt-4 pb-24 space-y-4">
       {/* Header */}
@@ -296,28 +320,7 @@ export default function CenterDetailPage() {
         </button>
       </div>
 
-      {/* Center commission rate */}
-      <div className="bg-white rounded-xl border border-gray-100 shadow-sm px-3 py-2 flex items-center justify-between">
-        <div>
-          <p className="text-xs font-bold text-gray-700">نسبة السنتر</p>
-          <p className="text-[10px] text-gray-400">تُطبق على الدفعات الجديدة فقط</p>
-        </div>
-        <div className="flex items-center gap-1.5">
-          <input
-            type="number"
-            value={rateInput}
-            onChange={e => setRateInput(e.target.value)}
-            className="w-16 p-2 border border-gray-200 rounded-lg text-center text-sm font-bold outline-none focus:ring-1 focus:ring-emerald-500"
-          />
-          <span className="text-sm text-gray-500 font-bold">%</span>
-          <button
-            onClick={() => { db.updateIncomeSource(centerId, { commissionRate: parseFloat(rateInput) || 0 }); handleMutation(); }}
-            className="bg-emerald-600 text-white px-3 py-2 rounded-lg text-xs font-bold active:scale-95"
-          >
-            حفظ
-          </button>
-        </div>
-      </div>
+      {!isFarouk && rateBox}
 
       {/* 8-Session Cycle Progress Meter & Passed 8-Sessions Owed Alert */}
       {!isFarouk && (
@@ -336,6 +339,39 @@ export default function CenterDetailPage() {
         <FaroukAttendance centerId={centerId} students={students} onChanged={handleMutation} />
       )}
 
+      {/* Farouk: the three numbers that matter, then everything else folded */}
+      {isFarouk && faroukSplit && (
+        <div className="bg-white rounded-2xl p-4 shadow-sm border border-gray-100 space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-bold text-gray-800">ملخص حساب الفاروق</h2>
+            <button
+              onClick={() => setShowSettlement(true)}
+              className="text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-2 rounded-lg active:scale-95"
+            >
+              💰 تسوية
+            </button>
+          </div>
+          <div className="grid grid-cols-3 gap-2 text-center">
+            <div className="bg-emerald-50 rounded-xl p-2.5 border border-emerald-100">
+              <p className="text-[10px] text-emerald-700">مستحق لي (العربي)</p>
+              <p className="text-sm font-bold text-emerald-700">{formatCurrency(faroukSplit.owedToMe)}</p>
+            </div>
+            <div className="bg-red-50 rounded-xl p-2.5 border border-red-100">
+              <p className="text-[10px] text-red-700">مستحق للسنتر (اللغات)</p>
+              <p className="text-sm font-bold text-red-700">{formatCurrency(faroukSplit.owedToCenter)}</p>
+            </div>
+            <div className={`rounded-xl p-2.5 border ${faroukSplit.net >= 0 ? 'bg-gray-50 border-gray-100' : 'bg-red-50 border-red-100'}`}>
+              <p className="text-[10px] text-gray-600">الصافي</p>
+              <p className={`text-sm font-bold ${faroukSplit.net >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
+                {faroukSplit.net >= 0 ? 'لي' : 'عليّ'} {formatCurrency(Math.abs(faroukSplit.net))}
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <FoldIf on={isFarouk} label="تفاصيل أكتر (النسبة والإجماليات وشرح الحساب)">
+        {isFarouk && rateBox}
       {/* Main Center Summary Card */}
       <div className={`rounded-2xl p-4 text-white shadow-lg ${
         isFarouk ? 'bg-gradient-to-bl from-blue-700 via-indigo-700 to-indigo-800' :
@@ -509,6 +545,7 @@ export default function CenterDetailPage() {
           </p>
         </div>
       )}
+      </FoldIf>
 
       {/* Al Farouk 3-Group Overview Card */}
       {isFarouk && (
@@ -2233,5 +2270,16 @@ function SessionsByGroupCard({ students, sessions }: { students: CenterStudent[]
       ))}
       <p className="text-[10px] text-gray-400">الحضور بيتسجل من تاب الحصص — العدد بيتحسب من الحصص المسجلة الشهر ده.</p>
     </div>
+  );
+}
+
+/** Folds its children into a closed <details> when `on` is true, otherwise renders them as they are. */
+function FoldIf({ on, label, children }: { on: boolean; label: string; children: React.ReactNode }) {
+  if (!on) return <>{children}</>;
+  return (
+    <details className="bg-gray-50 rounded-2xl border border-gray-100 px-3 py-2">
+      <summary className="text-xs font-bold text-gray-600 cursor-pointer py-1">{label}</summary>
+      <div className="space-y-4 mt-3 pb-1">{children}</div>
+    </details>
   );
 }
