@@ -250,26 +250,24 @@ export default function InvestmentsPage() {
             {rates ? `بيانات السوق ${timeLabel(rates.updatedAt)}` : '—'}
           </p>
         </div>
-        <div className="grid grid-cols-3 gap-2 text-center">
+        <div className="grid grid-cols-2 gap-2 text-center">
           <PriceChip label="دولار" value={rates?.usdEgp ?? null} decimals={2} />
           <PriceChip label="جنيه ذهب" value={poundResale} />
           <PriceChip label="ذهب 21 (جرام)" value={rates?.gold21 ?? null} />
-        </div>
-
-        <div className="mt-2 bg-amber-50 border border-amber-100 rounded-xl px-3 py-2">
-          <div className="flex items-center justify-between">
-            <p className="text-[11px] font-medium text-amber-800">🌍 الأونصة عالميا (دولار)</p>
-            <p className="text-sm font-bold text-amber-900" dir="ltr">
-              {rates?.goldOunceUsd != null ? `$${new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(rates.goldOunceUsd)}` : '—'}
+          <div className="bg-amber-50 rounded-xl py-2">
+            <p className="text-[10px] text-amber-700">الأونصة عالميا</p>
+            <p className="text-sm font-bold text-amber-900">
+              {rates?.goldOunceUsd != null ? `${new Intl.NumberFormat('ar-EG', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(rates.goldOunceUsd)} $` : '—'}
             </p>
           </div>
-          <p className="text-[10px] text-amber-700 mt-0.5">
-            سعر الذهب العالمي (XAU/USD) للأونصة التروي — المصدر: Swissquote (سعر فوري)
-            {rates?.goldOunceAt ? ` — ${dateTimeLabel(rates.goldOunceAt)}` : ''}
-          </p>
         </div>
+        <p className="text-[10px] text-gray-400 mt-1.5 text-center">
+          الأونصة: Swissquote (سعر فوري){rates?.goldOunceAt ? ` · ${dateTimeLabel(rates.goldOunceAt)}` : ''}
+        </p>
 
         {rates?.gold21 != null && (
+          <details className="mt-2">
+            <summary className="text-[11px] font-medium text-gray-500 cursor-pointer">تفاصيل الحساب</summary>
           <div className="text-[10px] text-gray-500 mt-2 leading-5">
             <p>
               الجنيه شراء = {fmtMoney(rates.gold21)} × ٨ + {fmtMoney(making)} ={' '}
@@ -283,6 +281,7 @@ export default function InvestmentsPage() {
               <p>سعر السوق المعلن للجنيه: {fmtMoney(rates.goldPound)}</p>
             )}
           </div>
+          </details>
         )}
 
         <div className="mt-2 pt-2 border-t border-gray-50 space-y-2">
