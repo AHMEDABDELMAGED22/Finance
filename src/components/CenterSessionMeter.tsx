@@ -159,7 +159,7 @@ export default function CenterSessionMeter({
       {/* Progress Bar info */}
       <div className="space-y-1">
         <div className="flex justify-between text-xs text-gray-500 font-medium">
-          <span>تقدم الدورة الحالية: {cyclePercent}%</span>
+          <span>تقدم الدورة الحالية: {new Intl.NumberFormat('ar-EG').format(cyclePercent)}٪</span>
           <span>إجمالي ما تم إعطاؤه بالسنتر: <strong>{totalSessions} حصة</strong></span>
         </div>
         <div className="w-full bg-gray-100 rounded-full h-2.5 overflow-hidden">
