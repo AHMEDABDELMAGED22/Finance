@@ -75,7 +75,7 @@ export default function Dashboard() {
           <h1 className="text-2xl font-bold text-emerald-700">فلوسي</h1>
           <p className="text-sm text-gray-500">إدارة أموالك</p>
         </div>
-        <div className="w-10 h-10 bg-emerald-100 rounded-full flex items-center justify-center text-lg">💰</div>
+        <Link href="/settings" aria-label="الإعدادات" className="w-10 h-10 bg-emerald-100 rounded-full flex items-center justify-center text-lg active:scale-95">⚙️</Link>
       </div>
 
       {/* Main Balance Card */}
