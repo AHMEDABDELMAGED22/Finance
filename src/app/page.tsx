@@ -212,6 +212,10 @@ export default function Dashboard() {
           <span className="text-2xl block mb-1">🔄</span>
           <span className="text-sm font-medium text-purple-800">تحويل</span>
         </button>
+        <Link href="/centers/src_farouk" className="col-span-2 bg-emerald-50 hover:bg-emerald-100 rounded-xl p-4 text-center transition-colors active:scale-95">
+          <span className="text-2xl block mb-1">✅</span>
+          <span className="text-sm font-medium text-emerald-800">حضور الفاروق</span>
+        </Link>
       </div>
 
       {/* Upcoming Obligations */}
