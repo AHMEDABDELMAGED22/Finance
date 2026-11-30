@@ -320,15 +320,17 @@ export default function CenterDetailPage() {
       </div>
 
       {/* 8-Session Cycle Progress Meter & Passed 8-Sessions Owed Alert */}
-      <CenterSessionMeter
-        stats={cycleStats}
-        centerName={source.nameAr}
-        settled={isCenterPays
-          ? (isCurrentCycleCollected && summary.owedByCenter === 0)
-          : (summary.owedByCenter === 0 && settlements.length > 0)}
-        onAddSession={() => setShowAddGroupSession(true)}
-        onSettle={(isCenterPays || isFarouk) ? () => setShowSettlement(true) : undefined}
-      />
+      {!isFarouk && (
+        <CenterSessionMeter
+          stats={cycleStats}
+          centerName={source.nameAr}
+          settled={isCenterPays
+            ? (isCurrentCycleCollected && summary.owedByCenter === 0)
+            : (summary.owedByCenter === 0 && settlements.length > 0)}
+          onAddSession={() => setShowAddGroupSession(true)}
+          onSettle={(isCenterPays || isFarouk) ? () => setShowSettlement(true) : undefined}
+        />
+      )}
 
       {isFarouk && (
         <FaroukAttendance centerId={centerId} students={students} onChanged={handleMutation} />
@@ -839,12 +841,14 @@ export default function CenterDetailPage() {
                           >
                             <span>💵</span> تسجيل دفعة
                           </button>
+                          {!isFarouk && (
                           <button
                             onClick={() => setSessionStudentId(st.id)}
                             className="flex-1 bg-blue-600 hover:bg-blue-700 text-white py-2.5 rounded-xl text-xs font-bold active:scale-[0.98] shadow-sm flex items-center justify-center gap-1"
                           >
                             <span>📚</span> تسجيل حضور
                           </button>
+                          )}
                           <button
                             onClick={() => setEditStudentId(st.id)}
                             className="bg-gray-200 hover:bg-gray-300 text-gray-700 py-2.5 px-3 rounded-xl text-xs font-bold active:scale-[0.98]"
@@ -891,7 +895,7 @@ export default function CenterDetailPage() {
           sessions={groupSessions}
           students={students}
           sourceName={source.nameAr}
-          onAdd={() => setShowAddGroupSession(true)}
+          onAdd={isFarouk ? undefined : () => setShowAddGroupSession(true)}
           onDelete={(id) => { db.deleteCenterGroupSession(id); handleMutation(); }}
         />
       )}
@@ -1823,7 +1827,7 @@ function GroupSessionsSection({
   sessions: CenterGroupSession[];
   students: CenterStudent[];
   sourceName: string;
-  onAdd: () => void;
+  onAdd?: () => void;
   onDelete: (id: string) => void;
 }) {
   return (
@@ -1837,12 +1841,14 @@ function GroupSessionsSection({
               {sessions.length > 0 ? `تم إعطاء ${sessions.length} حصص حتى الآن` : 'لا توجد حصص مسجلة بعد'}
             </p>
           </div>
+          {onAdd && (
           <button
             onClick={onAdd}
             className="bg-emerald-500 hover:bg-emerald-600 text-white px-3.5 py-2 rounded-xl text-xs font-bold active:scale-95 shadow transition-all flex items-center gap-1.5"
           >
             <span>➕</span> تسجيل حصة جديدة
           </button>
+          )}
         </div>
 
         {sessions.length > 0 && (
