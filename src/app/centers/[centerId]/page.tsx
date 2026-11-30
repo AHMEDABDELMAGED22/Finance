@@ -1674,7 +1674,7 @@ function PaymentModal({ studentId, centerId, isFarouk, wallets, onClose }: {
                 className="w-full p-2.5 border border-gray-200 rounded-xl text-sm outline-none focus:ring-1 focus:ring-green-500 font-bold" />
             </div>
             <div>
-              <label className="block text-xs font-medium text-gray-700 mb-1">نصيب السنتر ({rate}%)</label>
+              <label className="block text-xs font-medium text-gray-700 mb-1">نصيب السنتر ({arNum(rate)}٪)</label>
               <input type="number" value={centerShareVal} onChange={e => setCenterShareVal(e.target.value)} placeholder={String(derivedCenter)}
                 className="w-full p-2.5 border border-gray-200 rounded-xl text-sm outline-none focus:ring-1 focus:ring-green-500 font-bold" />
             </div>
