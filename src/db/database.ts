@@ -274,6 +274,14 @@ export function getLessons(): Lesson[] {
   return getStore<Lesson>(STORAGE_KEYS.lessons);
 }
 
+/**
+ * A completed lesson with nothing left to collect. It leaves the active lessons list
+ * and sits in the archive: the record stays exactly as it is, nothing is deleted.
+ */
+export function isLessonSettled(lesson: Lesson): boolean {
+  return lesson.status === 'completed' && lesson.amountEarned - lesson.amountReceived <= 0;
+}
+
 export function addLesson(lesson: Omit<Lesson, 'id' | 'createdAt' | 'updatedAt'>): Lesson {
   const lessons = getLessons();
   const now = new Date().toISOString();

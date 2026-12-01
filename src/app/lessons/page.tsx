@@ -9,6 +9,7 @@ import * as db from '@/db/database';
 export default function LessonsPage() {
   const app = useApp();
   const [filterSource, setFilterSource] = useState('all');
+  const [showArchive, setShowArchive] = useState(false);
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingLesson, setEditingLesson] = useState<string | null>(null);
   const [collectingLesson, setCollectingLesson] = useState<string | null>(null);
@@ -29,6 +30,13 @@ export default function LessonsPage() {
     }
     return lessons;
   }, [app.lessons, filterSource]);
+
+  // الدروس المسددة باقيها بتخرج من القايمة الأساسية وبتتحسب في الأرشيف.
+  const settledLessons = useMemo(() => filteredLessons.filter(db.isLessonSettled), [filteredLessons]);
+  const listLessons = useMemo(
+    () => (showArchive ? settledLessons : filteredLessons.filter(l => !db.isLessonSettled(l))),
+    [filteredLessons, settledLessons, showArchive]
+  );
 
   const monthLessons = filteredLessons.filter(l => {
     const d = new Date(l.date);
@@ -170,17 +178,25 @@ export default function LessonsPage() {
             {s.nameAr}
           </button>
         ))}
+        <button onClick={() => setShowArchive(v => !v)}
+          className={`px-4 py-2 rounded-full text-sm font-medium whitespace-nowrap transition-colors ${showArchive ? 'bg-gray-700 text-white' : 'bg-white text-gray-600 border border-gray-200'}`}>
+          🗄️ الأرشيف{settledLessons.length > 0 ? ` (${settledLessons.length})` : ''}
+        </button>
       </div>
+
+      {showArchive && (
+        <p className="text-[11px] text-gray-500">دي الدروس اللي باقيها خلص. محفوظة زي ما هي، وبتشوفها هنا وقت ما تحتاج.</p>
+      )}
 
       {/* Lessons List */}
       <div className="space-y-2">
-        {filteredLessons.length === 0 ? (
+        {listLessons.length === 0 ? (
           <div className="text-center py-12 text-gray-400">
             <p className="text-4xl mb-2">📚</p>
-            <p>لا توجد دروس بعد</p>
+            <p>{showArchive ? 'مفيش دروس في الأرشيف' : 'لا توجد دروس بعد'}</p>
           </div>
         ) : (
-          filteredLessons.map(lesson => {
+          listLessons.map(lesson => {
             const source = app.incomeSources.find(s => s.id === lesson.incomeSourceId);
             const outstanding = lesson.amountEarned - lesson.amountReceived;
             return (
