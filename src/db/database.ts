@@ -149,6 +149,15 @@ export function deleteIncomeSource(id: string): void {
   setStore(STORAGE_KEYS.incomeSources, sources);
 }
 
+/**
+ * Removes a source row for good, after it was already hidden.
+ * Only the source row goes: lessons keep their own student name, amounts and dates,
+ * and money records are never deleted or edited. Both simply stop resolving to a source.
+ */
+export function hardDeleteIncomeSource(id: string): void {
+  deleteIncomeSource(id);
+}
+
 function getDefaultIncomeSources(): IncomeSource[] {
   return [
     {
