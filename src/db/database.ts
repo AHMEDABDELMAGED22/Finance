@@ -1483,7 +1483,7 @@ export function getAttendanceCycles(centerId: string, unitKey: string): Attendan
 // Standalone ledger. It never touches wallets, transactions or income sources.
 const OWED_KEY = 'mmm_owed_ledger';
 
-export interface OwedEntry { id: string; kind: 'increase' | 'repay'; amount: number; date: string; note?: string; }
+export interface OwedEntry { id: string; kind: 'increase' | 'repay'; amount: number; date: string; note?: string; walletId?: string; }
 export interface OwedPerson { id: string; name: string; entries: OwedEntry[]; createdAt: string; }
 
 export function getOwedLedger(): OwedPerson[] {
@@ -1502,18 +1502,25 @@ export function addOwedPerson(name: string, openingAmount: number, date: string)
   setStore(OWED_KEY, list);
   return person;
 }
-export function addOwedEntry(personId: string, kind: 'increase' | 'repay', amount: number, date: string, note?: string): void {
+export function addOwedEntry(personId: string, kind: 'increase' | 'repay', amount: number, date: string, note?: string, walletId?: string): void {
   const list = getOwedLedger();
   const p = list.find(x => x.id === personId);
   if (!p || !(amount > 0)) return;
-  p.entries.push({ id: generateId(), kind, amount, date, note: note || undefined });
+  // «زوّد»: money left this wallet. «دفع جزء»: money landed in this wallet. Not income, no transaction row.
+  if (walletId) adjustWalletBalance(walletId, kind === 'increase' ? -amount : amount);
+  p.entries.push({ id: generateId(), kind, amount, date, note: note || undefined, walletId: walletId || undefined });
   setStore(OWED_KEY, list);
 }
 export function deleteOwedEntry(personId: string, entryId: string): void {
   const list = getOwedLedger();
   const p = list.find(x => x.id === personId);
   if (!p) return;
-  p.entries = p.entries.filter(e => e.id !== entryId);
+  const e = p.entries.find(x => x.id === entryId);
+  // Deleting a single entry undoes it, including its wallet effect.
+  if (e?.walletId && getWallets().some(w => w.id === e.walletId)) {
+    adjustWalletBalance(e.walletId, e.kind === 'increase' ? e.amount : -e.amount);
+  }
+  p.entries = p.entries.filter(x => x.id !== entryId);
   setStore(OWED_KEY, list);
 }
 export function deleteOwedPerson(personId: string): void {
