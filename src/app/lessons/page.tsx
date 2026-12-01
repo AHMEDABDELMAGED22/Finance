@@ -164,7 +164,7 @@ export default function LessonsPage() {
           className={`px-4 py-2 rounded-full text-sm font-medium whitespace-nowrap transition-colors ${filterSource === 'all' ? 'bg-emerald-500 text-white' : 'bg-white text-gray-600 border border-gray-200'}`}>
           الكل
         </button>
-        {app.incomeSources.filter(s => s.isActive).map(s => (
+        {app.incomeSources.filter(s => s.isActive && s.paymentSchedule !== 'fixed_amount').map(s => (
           <button key={s.id} onClick={() => setFilterSource(s.id)}
             className={`px-4 py-2 rounded-full text-sm font-medium whitespace-nowrap transition-colors ${filterSource === s.id ? 'bg-emerald-500 text-white' : 'bg-white text-gray-600 border border-gray-200'}`}>
             {s.nameAr}
@@ -287,7 +287,7 @@ function AddLessonModal({ isOpen, onClose }: { isOpen: boolean; onClose: () => v
           <select value={sourceId} onChange={e => setSourceId(e.target.value)}
             className="w-full p-3 border border-gray-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-emerald-500">
             <option value="">— اختر —</option>
-            {app.incomeSources.filter(s => s.isActive).map(s => (
+            {app.incomeSources.filter(s => s.isActive && s.paymentSchedule !== 'fixed_amount').map(s => (
               <option key={s.id} value={s.id}>{s.nameAr}</option>
             ))}
           </select>
