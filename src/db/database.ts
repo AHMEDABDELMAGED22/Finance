@@ -158,6 +158,20 @@ export function hardDeleteIncomeSource(id: string): void {
   deleteIncomeSource(id);
 }
 
+/** Moves every lesson of one source to another, so none is left pointing at a deleted source. */
+export function moveLessonsToSource(fromId: string, toId: string): number {
+  if (!fromId || !toId || fromId === toId) return 0;
+  const lessons = getLessons();
+  let moved = 0;
+  const next = lessons.map(l => {
+    if (l.incomeSourceId !== fromId) return l;
+    moved++;
+    return { ...l, incomeSourceId: toId, updatedAt: new Date().toISOString() };
+  });
+  if (moved > 0) setStore(STORAGE_KEYS.lessons, next);
+  return moved;
+}
+
 function getDefaultIncomeSources(): IncomeSource[] {
   return [
     {
