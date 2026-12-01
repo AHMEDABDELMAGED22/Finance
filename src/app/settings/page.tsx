@@ -11,6 +11,7 @@ export default function SettingsPage() {
   const [editingWallet, setEditingWallet] = useState<string | null>(null);
   const [walletBalance, setWalletBalance] = useState('');
   const [showSourceModal, setShowSourceModal] = useState(false);
+  const [editingSource, setEditingSource] = useState<string | null>(null);
   const [showCategoryModal, setShowCategoryModal] = useState(false);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
   const [importStatus, setImportStatus] = useState<string | null>(null);
@@ -153,7 +154,13 @@ export default function SettingsPage() {
                     {s.packageRate && <p className="text-xs text-emerald-600">{formatCurrency(s.packageRate)} / {s.packageLessons} حصة</p>}
                     {s.roomRental && <p className="text-xs text-red-600">إيجار: {formatCurrency(s.roomRental)} / حصة</p>}
                   </div>
-                  <span className={`w-3 h-3 rounded-full ${s.isActive ? 'bg-green-500' : 'bg-gray-300'}`} />
+                  <div className="flex items-center gap-3">
+                    <button onClick={() => setEditingSource(s.id)}
+                      className="text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-1.5 active:scale-95">
+                      ✏️ تعديل
+                    </button>
+                    <span className={`w-3 h-3 rounded-full ${s.isActive ? 'bg-green-500' : 'bg-gray-300'}`} />
+                  </div>
                 </div>
               </div>
             );
@@ -226,6 +233,7 @@ export default function SettingsPage() {
 
       {/* Add Income Source Modal */}
       <AddSourceModal isOpen={showSourceModal} onClose={() => setShowSourceModal(false)} />
+      {editingSource && <EditSourceModal key={editingSource} sourceId={editingSource} onClose={() => setEditingSource(null)} />}
     </div>
   );
 }
@@ -371,6 +379,117 @@ function AddSourceModal({ isOpen, onClose }: { isOpen: boolean; onClose: () => v
         <button onClick={handleSave} disabled={!nameAr.trim()}
           className="w-full bg-emerald-600 text-white py-4 rounded-xl font-bold disabled:opacity-50">
           إضافة المصدر
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+
+function EditSourceModal({ sourceId, onClose }: { sourceId: string; onClose: () => void }) {
+  const app = useApp();
+  const src = app.incomeSources.find(x => x.id === sourceId);
+  const [nameAr, setNameAr] = useState(src?.nameAr ?? '');
+  const [type, setType] = useState(src?.type ?? 'online');
+  const [schedule, setSchedule] = useState(src?.paymentSchedule ?? 'per_lesson');
+  const [perLesson, setPerLesson] = useState(src?.ratePerLesson !== undefined ? String(src.ratePerLesson) : '');
+  const [monthly, setMonthly] = useState(src?.monthlyRate !== undefined ? String(src.monthlyRate) : '');
+  const [pkgRate, setPkgRate] = useState(src?.packageRate !== undefined ? String(src.packageRate) : '');
+  const [pkgLessons, setPkgLessons] = useState(src?.packageLessons !== undefined ? String(src.packageLessons) : '');
+  const [room, setRoom] = useState(src?.roomRental !== undefined ? String(src.roomRental) : '');
+  if (!src) return null;
+
+  const isCenter = src.type === 'center_student_pays' || src.type === 'center_pays';
+  const num = (v: string, old?: number) => (v.trim() === '' ? undefined : isNaN(parseFloat(v)) ? old : parseFloat(v));
+
+  const handleSave = () => {
+    if (!nameAr.trim()) return;
+    const updates: Partial<typeof src> = {
+      nameAr: nameAr.trim(),
+      paymentSchedule: schedule,
+      ratePerLesson: num(perLesson, src.ratePerLesson),
+      monthlyRate: num(monthly, src.monthlyRate),
+      packageRate: num(pkgRate, src.packageRate),
+      packageLessons: num(pkgLessons, src.packageLessons),
+      roomRental: num(room, src.roomRental),
+    };
+    if (src.name === src.nameAr) updates.name = nameAr.trim();
+    if (!isCenter) updates.type = type;
+    db.updateIncomeSource(sourceId, updates);
+    app.refreshData();
+    onClose();
+  };
+
+  const field = (label: string, value: string, set: (v: string) => void) => (
+    <div>
+      <label className="block text-sm font-medium text-gray-700 mb-1">{label}</label>
+      <input type="number" inputMode="decimal" value={value} onChange={e => set(e.target.value)} placeholder="0"
+        className="w-full p-3 border border-gray-200 rounded-xl text-sm font-bold outline-none focus:ring-2 focus:ring-emerald-500" />
+    </div>
+  );
+
+  return (
+    <Modal isOpen={true} onClose={onClose} title="تعديل مصدر الدخل">
+      <div className="space-y-4">
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1">الاسم</label>
+          <input type="text" value={nameAr} onChange={e => setNameAr(e.target.value)}
+            className="w-full p-3 border border-gray-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-emerald-500" />
+        </div>
+
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1">النوع</label>
+          <div className="grid grid-cols-2 gap-2">
+            {[
+              { v: 'self_collect' as const, l: 'تحصيل ذاتي' },
+              { v: 'center_student_pays' as const, l: 'سنتر — الطالب يدفع' },
+              { v: 'center_pays' as const, l: 'سنتر — السنتر يدفع' },
+              { v: 'online' as const, l: 'أونلاين' },
+            ].map(t => {
+              const locked = isCenter ? t.v !== src.type : (t.v === 'center_student_pays' || t.v === 'center_pays');
+              return (
+                <button key={t.v} onClick={() => !locked && setType(t.v)} disabled={locked}
+                  className={`p-2.5 rounded-xl text-xs font-bold ${type === t.v ? 'bg-emerald-600 text-white' : 'bg-gray-100 text-gray-600'} ${locked ? 'opacity-30' : ''}`}>
+                  {t.l}
+                </button>
+              );
+            })}
+          </div>
+          {isCenter && <p className="text-[11px] text-gray-400 mt-1">نوع السنتر ونسبته بتتغير من صفحة السنتر نفسه.</p>}
+        </div>
+
+        <div>
+          <label className="block text-sm font-medium text-gray-700 mb-1">طريقة الحساب</label>
+          <div className="grid grid-cols-3 gap-2">
+            {[
+              { v: 'per_lesson' as const, l: 'بالحصة' },
+              { v: 'monthly' as const, l: 'شهري' },
+              { v: 'bimonthly' as const, l: 'نصف شهري' },
+              { v: 'package' as const, l: 'باقة' },
+              { v: 'irregular' as const, l: 'غير منتظم' },
+            ].map(t => (
+              <button key={t.v} onClick={() => setSchedule(t.v)}
+                className={`p-2.5 rounded-xl text-xs font-bold ${schedule === t.v ? 'bg-emerald-600 text-white' : 'bg-gray-100 text-gray-600'}`}>
+                {t.l}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {(schedule === 'per_lesson' || schedule === 'irregular') && field('سعر الحصة (ج.م)', perLesson, setPerLesson)}
+        {(schedule === 'monthly' || schedule === 'bimonthly') && field('المبلغ الشهري (ج.م)', monthly, setMonthly)}
+        {schedule === 'package' && (
+          <>
+            {field('سعر الباقة (ج.م)', pkgRate, setPkgRate)}
+            {field('عدد حصص الباقة', pkgLessons, setPkgLessons)}
+          </>
+        )}
+        {src.roomRental !== undefined && field('إيجار القاعة لكل حصة (ج.م)', room, setRoom)}
+
+        <p className="text-[11px] text-gray-500">التعديل بيغيّر الأرقام المعروضة من دلوقتي. الدروس والفلوس المسجلة قبل كده ما بتتغيرش.</p>
+        <button onClick={handleSave} disabled={!nameAr.trim()}
+          className="w-full bg-emerald-600 text-white py-4 rounded-xl font-bold disabled:opacity-50 active:scale-[0.98]">
+          حفظ التعديل
         </button>
       </div>
     </Modal>
