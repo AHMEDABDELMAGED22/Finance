@@ -73,12 +73,14 @@ export function adjustWalletBalance(walletId: string, amount: number): void {
 // ==================== Income Sources ====================
 
 export function getIncomeSources(): IncomeSource[] {
-  const sources = getStore<IncomeSource>(STORAGE_KEYS.incomeSources);
-  if (sources.length === 0) {
+  // Seed the defaults only when the store was never written. An empty list means
+  // the user deleted every source, and they must stay deleted.
+  if (typeof window !== 'undefined' && localStorage.getItem(STORAGE_KEYS.incomeSources) === null) {
     const defaults = getDefaultIncomeSources();
     setStore(STORAGE_KEYS.incomeSources, defaults);
     return defaults;
   }
+  const sources = getStore<IncomeSource>(STORAGE_KEYS.incomeSources);
   return ensureAnasMalekPackage(ensureCambridge9(sources));
 }
 
