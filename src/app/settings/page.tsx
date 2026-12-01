@@ -14,7 +14,6 @@ export default function SettingsPage() {
   const [editingSource, setEditingSource] = useState<string | null>(null);
   const [showCategoryModal, setShowCategoryModal] = useState(false);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
-  const [confirmHardId, setConfirmHardId] = useState<string | null>(null);
   const [importStatus, setImportStatus] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -149,13 +148,16 @@ export default function SettingsPage() {
               fixed_amount: 'بالمبلغ',
             };
             return (
-              <div key={s.id} className={`bg-white rounded-xl p-3 shadow-sm border border-gray-100 ${!s.isActive ? 'opacity-50' : ''}`}>
+              <div key={s.id}
+                onClick={() => !s.isActive && setEditingSource(s.id)}
+                className={`bg-white rounded-xl p-3 shadow-sm border border-gray-100 ${!s.isActive ? 'opacity-50' : ''}`}>
                 <div className="flex items-center justify-between">
                   <div>
                     <p className="text-sm font-medium text-gray-800">{s.nameAr}</p>
                     <p className="text-xs text-gray-500">
                       {typeLabels[s.type] || s.type} • {scheduleLabels[s.paymentSchedule] || s.paymentSchedule}
                     </p>
+                    {!s.isActive && <p className="text-[11px] text-red-500 font-medium">مخفي من القوايم — دوس للحذف النهائي</p>}
                     {s.ratePerLesson && <p className="text-xs text-emerald-600">{formatCurrency(s.ratePerLesson)} / حصة</p>}
                     {s.monthlyRate && <p className="text-xs text-emerald-600">{formatCurrency(s.monthlyRate)} / شهر</p>}
                     {s.packageRate && <p className="text-xs text-emerald-600">{formatCurrency(s.packageRate)} / {s.packageLessons} حصة</p>}
@@ -163,16 +165,7 @@ export default function SettingsPage() {
                     {s.roomRental && <p className="text-xs text-red-600">إيجار: {formatCurrency(s.roomRental)} / حصة</p>}
                   </div>
                   <div className="flex items-center gap-3">
-                    {!s.isActive && (
-                      <button onClick={() => {
-                        if (confirmHardId !== s.id) { setConfirmHardId(s.id); return; }
-                        db.hardDeleteIncomeSource(s.id); setConfirmHardId(null); app.refreshData();
-                      }}
-                        className={`text-xs font-bold rounded-lg px-2.5 py-1.5 active:scale-95 ${confirmHardId === s.id ? 'bg-red-600 text-white' : 'text-red-600 bg-red-50 border border-red-200'}`}>
-                        {confirmHardId === s.id ? '⚠️ تأكيد الحذف النهائي' : '🗑️ حذف نهائي'}
-                      </button>
-                    )}
-                    <button onClick={() => setEditingSource(s.id)}
+                    <button onClick={(e) => { e.stopPropagation(); setEditingSource(s.id); }}
                       className="text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-1.5 active:scale-95">
                       ✏️ تعديل
                     </button>
@@ -417,6 +410,7 @@ function EditSourceModal({ sourceId, onClose }: { sourceId: string; onClose: () 
   const [fixed, setFixed] = useState(src?.fixedAmount !== undefined ? String(src.fixedAmount) : '');
   const [confirmDel, setConfirmDel] = useState(false);
   const [confirmHard, setConfirmHard] = useState(false);
+  const [moveTo, setMoveTo] = useState('');
   if (!src) return null;
 
   const isCenter = src.type === 'center_student_pays' || src.type === 'center_pays';
@@ -462,10 +456,20 @@ function EditSourceModal({ sourceId, onClose }: { sourceId: string; onClose: () 
   // Second, explicit step for a source that is already hidden: remove the row for good.
   const handleHardDelete = () => {
     if (!confirmHard) { setConfirmHard(true); return; }
+    if (moveTo) db.moveLessonsToSource(sourceId, moveTo);
     db.hardDeleteIncomeSource(sourceId);
     app.refreshData();
     onClose();
   };
+  const moveTarget = app.incomeSources.find(s => s.id === moveTo);
+  const hardDeleteSummary = [
+    linkedLessons > 0
+      ? moveTarget
+        ? `الدروس (${linkedLessons}) هتنتقل على «${moveTarget.nameAr}» وبعدها المصدر هيتشال خالص ومش هيرجع.`
+        : `الدروس (${linkedLessons}) هتفضل محفوظة باسم الطالب ومبالغها زي ما هي، بس مش هتكون تابعة لأي مصدر وهتظهر في «الكل» بس.`
+      : 'المصدر هيتشال خالص ومش هيرجع.',
+    linkedTxns > 0 ? `الفلوس المسجلة (${linkedTxns} معاملة) مش بتتمسح.` : '',
+  ].filter(Boolean).join(' ');
 
   const field = (label: string, value: string, set: (v: string) => void) => (
     <div>
@@ -555,22 +559,35 @@ function EditSourceModal({ sourceId, onClose }: { sourceId: string; onClose: () 
             )}
           </div>
         ) : (
-          <div className="space-y-1">
+          <div className="space-y-2">
             <button onClick={handleRestore} className="w-full py-3 rounded-xl font-bold text-sm bg-emerald-50 text-emerald-700 border border-emerald-200">
               ↩️ إرجاع المصدر
             </button>
-            <button onClick={handleHardDelete}
-              className={`w-full py-3 rounded-xl font-bold text-sm ${confirmHard ? 'bg-red-600 text-white' : 'bg-red-50 text-red-600 border border-red-200'}`}>
-              {confirmHard ? '⚠️ تأكيد الحذف النهائي' : '🗑️ حذف نهائي'}
-            </button>
-            {confirmHard && (
-              <p className="text-[11px] text-gray-500">
-                المصدر ده مخفي دلوقتي. لو أكدت، هيتشال من القوائم خالص ومش هيرجع تاني.
-                {linkedLessons + linkedTxns > 0
-                  ? ` الدروس (${linkedLessons}) بتفضل باسم الطالب ومبالغها زي ما هي، والفلوس المسجلة (${linkedTxns} معاملة) مش بتتمسح.`
-                  : ' مفيش دروس ولا فلوس مرتبطة بيه.'}
-              </p>
-            )}
+            <div className="border border-red-100 rounded-xl p-3 space-y-2">
+              <p className="text-xs font-bold text-red-600">حذف نهائي</p>
+              {linkedLessons > 0 && (
+                <div>
+                  <p className="text-[11px] font-medium text-gray-700 mb-1">انقل الدروس على</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button onClick={() => setMoveTo('')}
+                      className={`px-3 py-1.5 rounded-lg text-[11px] font-bold ${!moveTo ? 'bg-gray-700 text-white' : 'bg-gray-100 text-gray-600'}`}>
+                      بدون نقل
+                    </button>
+                    {app.incomeSources.filter(s => s.id !== sourceId).map(s => (
+                      <button key={s.id} onClick={() => setMoveTo(s.id)}
+                        className={`px-3 py-1.5 rounded-lg text-[11px] font-bold ${moveTo === s.id ? 'bg-emerald-600 text-white' : 'bg-gray-100 text-gray-600'}`}>
+                        {s.nameAr}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              <button onClick={handleHardDelete}
+                className={`w-full py-3 rounded-xl font-bold text-sm ${confirmHard ? 'bg-red-600 text-white' : 'bg-red-50 text-red-600 border border-red-200'}`}>
+                {confirmHard ? '⚠️ تأكيد الحذف النهائي' : '🗑️ حذف نهائي'}
+              </button>
+              {confirmHard && <p className="text-[11px] text-gray-500">{hardDeleteSummary}</p>}
+            </div>
           </div>
         ))}
         {isCenter && <p className="text-[11px] text-gray-400">السناتر مش بتتحذف من هنا.</p>}
