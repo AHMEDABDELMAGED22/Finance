@@ -157,7 +157,7 @@ export default function SettingsPage() {
                     <p className="text-xs text-gray-500">
                       {typeLabels[s.type] || s.type} • {scheduleLabels[s.paymentSchedule] || s.paymentSchedule}
                     </p>
-                    {!s.isActive && <p className="text-[11px] text-red-500 font-medium">مخفي من القوايم — دوس للحذف النهائي</p>}
+                    {!s.isActive && <p className="text-[11px] text-red-500 font-medium">مخفي من القوائم — دوس للحذف النهائي</p>}
                     {s.ratePerLesson && <p className="text-xs text-emerald-600">{formatCurrency(s.ratePerLesson)} / حصة</p>}
                     {s.monthlyRate && <p className="text-xs text-emerald-600">{formatCurrency(s.monthlyRate)} / شهر</p>}
                     {s.packageRate && <p className="text-xs text-emerald-600">{formatCurrency(s.packageRate)} / {s.packageLessons} حصة</p>}
