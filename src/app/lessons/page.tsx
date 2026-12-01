@@ -374,10 +374,19 @@ function EditLessonModal({ lessonId, onClose }: { lessonId: string; onClose: () 
   const app = useApp();
   const lesson = app.lessons.find(l => l.id === lessonId);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [editEarned, setEditEarned] = useState<string>(lesson ? String(lesson.amountEarned) : '');
 
   if (!lesson) return null;
 
   const source = app.incomeSources.find(s => s.id === lesson.incomeSourceId);
+  const newEarned = parseFloat(editEarned);
+  const earnedValid = !isNaN(newEarned) && newEarned >= lesson.amountReceived;
+  const earnedChanged = !isNaN(newEarned) && newEarned !== lesson.amountEarned;
+  const handleSaveEarned = () => {
+    if (!earnedValid || !earnedChanged) return;
+    app.updateLesson(lessonId, { amountEarned: newEarned });
+    onClose();
+  };
 
   const handleDelete = () => {
     if (!confirmDelete) { setConfirmDelete(true); return; }
@@ -434,6 +443,21 @@ function EditLessonModal({ lessonId, onClose }: { lessonId: string; onClose: () 
             </div>
           )}
         </div>
+        {lesson.status === 'completed' && (
+          <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3 space-y-2">
+            <label className="block text-sm font-bold text-gray-700">تعديل المبلغ المستحق</label>
+            <input type="number" inputMode="decimal" value={editEarned} onChange={e => setEditEarned(e.target.value)}
+              className="w-full p-3 border border-gray-200 rounded-xl text-lg font-bold text-center outline-none focus:ring-2 focus:ring-emerald-500" />
+            {!isNaN(newEarned) && newEarned < lesson.amountReceived && (
+              <p className="text-xs text-red-600">المبلغ أقل من المستلم ({formatCurrency(lesson.amountReceived)}). مينفعش.</p>
+            )}
+            <button onClick={handleSaveEarned} disabled={!earnedValid || !earnedChanged}
+              className="w-full bg-emerald-600 text-white py-3 rounded-xl font-bold disabled:opacity-40 active:scale-[0.98]">
+              حفظ المبلغ
+            </button>
+            <p className="text-[11px] text-gray-500">بيغيّر المستحق بس. المستلم والمحافظ ما بيتغيروش.</p>
+          </div>
+        )}
         <button onClick={handleDelete}
           className={`w-full py-3 rounded-xl font-bold text-base transition-all ${confirmDelete ? 'bg-red-600 text-white' : 'bg-red-50 text-red-600 border border-red-200'}`}>
           {confirmDelete ? 'تأكيد الحذف' : '🗑️ حذف الدرس'}
