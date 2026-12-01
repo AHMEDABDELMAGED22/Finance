@@ -79,7 +79,27 @@ export function getIncomeSources(): IncomeSource[] {
     setStore(STORAGE_KEYS.incomeSources, defaults);
     return defaults;
   }
-  return ensureCambridge9(sources);
+  return ensureAnasMalekPackage(ensureCambridge9(sources));
+}
+
+// One-time: Ahmed asked for the Anas & Malek package price to be 1000 (was 1700). Display-only field.
+const ANAS_PKG_FLAG = 'mmm_migr_anas_pkg_1000_v1';
+function ensureAnasMalekPackage(sources: IncomeSource[]): IncomeSource[] {
+  if (typeof window === 'undefined') return sources;
+  if (localStorage.getItem(ANAS_PKG_FLAG)) return sources;
+  localStorage.setItem(ANAS_PKG_FLAG, '1');
+  // Also: the package is now Anas only (name only changes if still the original default name).
+  let changed = false;
+  const next = sources.map(s => {
+    if (s.id !== 'src_anasmalek') return s;
+    const u = { ...s };
+    if (u.packageRate === 1700) { u.packageRate = 1000; changed = true; }
+    if (u.nameAr === 'أنس ومالك - رياضيات') { u.nameAr = 'أنس'; u.name = 'Anas'; changed = true; }
+    return u;
+  });
+  if (!changed) return sources;
+  setStore(STORAGE_KEYS.incomeSources, next);
+  return next;
 }
 
 // One-time addition of the Cambridge Grade 9 (Hameed) group for existing data.
@@ -187,9 +207,9 @@ function getDefaultIncomeSources(): IncomeSource[] {
       isActive: true, createdAt: new Date().toISOString(),
     },
     {
-      id: 'src_anasmalek', name: 'Anas & Malek - Math', nameAr: 'أنس ومالك - رياضيات',
+      id: 'src_anasmalek', name: 'Anas', nameAr: 'أنس',
       type: 'online', paymentSchedule: 'package',
-      packageLessons: 8, packageRate: 1700,
+      packageLessons: 8, packageRate: 1000,
       isActive: true, createdAt: new Date().toISOString(),
     },
   ];
