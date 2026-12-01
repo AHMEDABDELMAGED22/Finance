@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { useApp } from '@/contexts/AppContext';
 import { formatCurrency, formatDate, getToday, getDaysUntil, toDateStr } from '@/lib/utils';
+import Link from 'next/link';
 import Modal from '@/components/Modal';
 
 export default function ObligationsPage() {
@@ -46,6 +47,15 @@ export default function ObligationsPage() {
           + إضافة
         </button>
       </div>
+
+      <Link href="/owed"
+        className="flex items-center justify-between bg-amber-50 rounded-xl p-4 border border-amber-200 active:scale-[0.99]">
+        <div>
+          <p className="text-sm font-bold text-amber-800">💼 فلوس ليا عند ناس</p>
+          <p className="text-[11px] text-amber-700 mt-0.5">دفتر منفصل: مش بيدخل في الدخل ولا الالتزامات</p>
+        </div>
+        <span className="text-amber-500">‹</span>
+      </Link>
 
       {/* Summary */}
       <div className="bg-gradient-to-bl from-blue-600 to-blue-700 rounded-2xl p-5 text-white shadow-lg">
