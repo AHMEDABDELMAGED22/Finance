@@ -76,6 +76,11 @@ export default function SettingsPage() {
     <div className="px-4 pt-6 pb-24 space-y-6">
       <h1 className="text-xl font-bold text-gray-800">⚙️ الإعدادات</h1>
 
+      <a href="/owed" className="flex items-center justify-between bg-white rounded-xl p-4 shadow-sm border border-gray-100">
+        <span className="text-sm font-bold text-gray-800">💼 فلوس ليا عند ناس</span>
+        <span className="text-gray-400">‹</span>
+      </a>
+
       {/* Wallet Management */}
       <section>
         <h2 className="text-base font-bold text-gray-700 mb-3">💰 إدارة المحافظ</h2>

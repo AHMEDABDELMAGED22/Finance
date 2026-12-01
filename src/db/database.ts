@@ -1228,6 +1228,7 @@ export function exportAllData(): string {
     centerGroupSessions: getCenterGroupSessions(),
     holdings: getHoldings(),
     groupCollections: getGroupCollections(),
+    owedLedger: getOwedLedger(),
     collectedCycles: getStore<{ centerId: string; cycleNumber: number }>(CENTER_KEYS.cycleCollected),
   };
   return JSON.stringify(data, null, 2);
@@ -1252,6 +1253,7 @@ export function importAllData(jsonString: string): boolean {
     if (data.centerGroupSessions) setStore('mmm_center_group_sessions', data.centerGroupSessions);
     if (data.holdings) setStore(STORAGE_KEYS.holdings, data.holdings);
     if (data.groupCollections) setStore(CENTER_KEYS.groupCollections, data.groupCollections);
+    if (data.owedLedger) setStore(OWED_KEY, data.owedLedger);
     if (data.collectedCycles) setStore(CENTER_KEYS.cycleCollected, data.collectedCycles);
     return true;
   } catch (e) {
@@ -1474,4 +1476,46 @@ export function getAttendanceCycles(centerId: string, unitKey: string): Attendan
       uncollectedMyShare: round(r.uncollectedGross * (100 - rate) / 100),
     }))
     .sort((a, b) => a.cycleNumber - b.cycleNumber);
+}
+
+
+// ==================== «فلوس ليا»: running balance per person ====================
+// Standalone ledger. It never touches wallets, transactions or income sources.
+const OWED_KEY = 'mmm_owed_ledger';
+
+export interface OwedEntry { id: string; kind: 'increase' | 'repay'; amount: number; date: string; note?: string; }
+export interface OwedPerson { id: string; name: string; entries: OwedEntry[]; createdAt: string; }
+
+export function getOwedLedger(): OwedPerson[] {
+  return getStore<OwedPerson>(OWED_KEY);
+}
+export function owedBalance(p: OwedPerson): number {
+  return p.entries.reduce((s, e) => s + (e.kind === 'increase' ? e.amount : -e.amount), 0);
+}
+export function addOwedPerson(name: string, openingAmount: number, date: string): OwedPerson {
+  const list = getOwedLedger();
+  const person: OwedPerson = {
+    id: generateId(), name, createdAt: new Date().toISOString(),
+    entries: openingAmount > 0 ? [{ id: generateId(), kind: 'increase', amount: openingAmount, date, note: 'رصيد افتتاحي' }] : [],
+  };
+  list.push(person);
+  setStore(OWED_KEY, list);
+  return person;
+}
+export function addOwedEntry(personId: string, kind: 'increase' | 'repay', amount: number, date: string, note?: string): void {
+  const list = getOwedLedger();
+  const p = list.find(x => x.id === personId);
+  if (!p || !(amount > 0)) return;
+  p.entries.push({ id: generateId(), kind, amount, date, note: note || undefined });
+  setStore(OWED_KEY, list);
+}
+export function deleteOwedEntry(personId: string, entryId: string): void {
+  const list = getOwedLedger();
+  const p = list.find(x => x.id === personId);
+  if (!p) return;
+  p.entries = p.entries.filter(e => e.id !== entryId);
+  setStore(OWED_KEY, list);
+}
+export function deleteOwedPerson(personId: string): void {
+  setStore(OWED_KEY, getOwedLedger().filter(x => x.id !== personId));
 }
