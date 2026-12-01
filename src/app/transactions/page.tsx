@@ -261,6 +261,11 @@ function IncomeModal({ isOpen, onClose }: { isOpen: boolean; onClose: () => void
           <option value="">مصدر الدخل (اختياري)</option>
           {app.incomeSources.filter(s => s.isActive).map(s => <option key={s.id} value={s.id}>{s.nameAr}</option>)}
         </select>
+        {app.incomeSources.find(s => s.id === sourceId)?.paymentSchedule === 'bimonthly' && (
+          <p className="text-xs text-amber-700 bg-amber-50 rounded-lg p-2">
+            ده بيسجل فلوس داخلة بس، ومش بيقفل «باقي» الدروس. لاستلام فلوس الأكاديمية: من صفحة الدروس اضغط «استلمت من الأكاديمية».
+          </p>
+        )}
         <input type="date" value={date} onChange={e => setDate(e.target.value)}
           className="w-full p-3 border border-gray-200 rounded-xl text-sm outline-none" />
         <input type="text" value={desc} onChange={e => setDesc(e.target.value)} placeholder="وصف (اختياري)"
