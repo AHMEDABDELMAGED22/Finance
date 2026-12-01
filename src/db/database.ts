@@ -79,7 +79,30 @@ export function getIncomeSources(): IncomeSource[] {
     setStore(STORAGE_KEYS.incomeSources, defaults);
     return defaults;
   }
-  return sources;
+  return ensureCambridge9(sources);
+}
+
+// One-time addition of the Cambridge Grade 9 (Hameed) group for existing data.
+// Skipped when a similar source already exists, and never re-added after the user deletes it.
+const CAMBRIDGE9_FLAG = 'mmm_migr_cambridge9_v1';
+function ensureCambridge9(sources: IncomeSource[]): IncomeSource[] {
+  if (typeof window === 'undefined') return sources;
+  if (localStorage.getItem(CAMBRIDGE9_FLAG)) return sources;
+  const exists = sources.some(s => {
+    const t = `${s.name || ''} ${s.nameAr || ''}`.toLowerCase();
+    return s.id === 'src_cambridge9' || /حميد|hameed|hamid/.test(t) ||
+      (/(cambridge|كامبريدج)/.test(t) && /(grade 9|الصف 9|الصف ٩|الصف التاسع)/.test(t));
+  });
+  localStorage.setItem(CAMBRIDGE9_FLAG, '1');
+  if (exists) return sources;
+  const added: IncomeSource = {
+    id: 'src_cambridge9', name: 'Cambridge Grade 9 Math', nameAr: 'كامبريدج رياضيات الصف 9',
+    type: 'online', paymentSchedule: 'bimonthly',
+    isActive: true, createdAt: new Date().toISOString(),
+  };
+  const next = [...sources, added];
+  setStore(STORAGE_KEYS.incomeSources, next);
+  return next;
 }
 
 export function addIncomeSource(source: Omit<IncomeSource, 'id' | 'createdAt'>): IncomeSource {
@@ -138,6 +161,11 @@ function getDefaultIncomeSources(): IncomeSource[] {
     },
     {
       id: 'src_cambridge10', name: 'Cambridge Grade 10 Math', nameAr: 'كامبريدج رياضيات الصف 10',
+      type: 'online', paymentSchedule: 'bimonthly',
+      isActive: true, createdAt: new Date().toISOString(),
+    },
+    {
+      id: 'src_cambridge9', name: 'Cambridge Grade 9 Math', nameAr: 'كامبريدج رياضيات الصف 9',
       type: 'online', paymentSchedule: 'bimonthly',
       isActive: true, createdAt: new Date().toISOString(),
     },
