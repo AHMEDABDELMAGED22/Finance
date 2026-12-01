@@ -14,6 +14,7 @@ export default function SettingsPage() {
   const [editingSource, setEditingSource] = useState<string | null>(null);
   const [showCategoryModal, setShowCategoryModal] = useState(false);
   const [showClearConfirm, setShowClearConfirm] = useState(false);
+  const [confirmHardId, setConfirmHardId] = useState<string | null>(null);
   const [importStatus, setImportStatus] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -162,6 +163,15 @@ export default function SettingsPage() {
                     {s.roomRental && <p className="text-xs text-red-600">إيجار: {formatCurrency(s.roomRental)} / حصة</p>}
                   </div>
                   <div className="flex items-center gap-3">
+                    {!s.isActive && (
+                      <button onClick={() => {
+                        if (confirmHardId !== s.id) { setConfirmHardId(s.id); return; }
+                        db.hardDeleteIncomeSource(s.id); setConfirmHardId(null); app.refreshData();
+                      }}
+                        className={`text-xs font-bold rounded-lg px-2.5 py-1.5 active:scale-95 ${confirmHardId === s.id ? 'bg-red-600 text-white' : 'text-red-600 bg-red-50 border border-red-200'}`}>
+                        {confirmHardId === s.id ? '⚠️ تأكيد الحذف النهائي' : '🗑️ حذف نهائي'}
+                      </button>
+                    )}
                     <button onClick={() => setEditingSource(s.id)}
                       className="text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-1.5 active:scale-95">
                       ✏️ تعديل
@@ -406,6 +416,7 @@ function EditSourceModal({ sourceId, onClose }: { sourceId: string; onClose: () 
   const [room, setRoom] = useState(src?.roomRental !== undefined ? String(src.roomRental) : '');
   const [fixed, setFixed] = useState(src?.fixedAmount !== undefined ? String(src.fixedAmount) : '');
   const [confirmDel, setConfirmDel] = useState(false);
+  const [confirmHard, setConfirmHard] = useState(false);
   if (!src) return null;
 
   const isCenter = src.type === 'center_student_pays' || src.type === 'center_pays';
@@ -445,6 +456,13 @@ function EditSourceModal({ sourceId, onClose }: { sourceId: string; onClose: () 
   };
   const handleRestore = () => {
     db.updateIncomeSource(sourceId, { isActive: true });
+    app.refreshData();
+    onClose();
+  };
+  // Second, explicit step for a source that is already hidden: remove the row for good.
+  const handleHardDelete = () => {
+    if (!confirmHard) { setConfirmHard(true); return; }
+    db.hardDeleteIncomeSource(sourceId);
     app.refreshData();
     onClose();
   };
@@ -537,9 +555,23 @@ function EditSourceModal({ sourceId, onClose }: { sourceId: string; onClose: () 
             )}
           </div>
         ) : (
-          <button onClick={handleRestore} className="w-full py-3 rounded-xl font-bold text-sm bg-emerald-50 text-emerald-700 border border-emerald-200">
-            ↩️ إرجاع المصدر
-          </button>
+          <div className="space-y-1">
+            <button onClick={handleRestore} className="w-full py-3 rounded-xl font-bold text-sm bg-emerald-50 text-emerald-700 border border-emerald-200">
+              ↩️ إرجاع المصدر
+            </button>
+            <button onClick={handleHardDelete}
+              className={`w-full py-3 rounded-xl font-bold text-sm ${confirmHard ? 'bg-red-600 text-white' : 'bg-red-50 text-red-600 border border-red-200'}`}>
+              {confirmHard ? '⚠️ تأكيد الحذف النهائي' : '🗑️ حذف نهائي'}
+            </button>
+            {confirmHard && (
+              <p className="text-[11px] text-gray-500">
+                المصدر ده مخفي دلوقتي. لو أكدت، هيتشال من القوائم خالص ومش هيرجع تاني.
+                {linkedLessons + linkedTxns > 0
+                  ? ` الدروس (${linkedLessons}) بتفضل باسم الطالب ومبالغها زي ما هي، والفلوس المسجلة (${linkedTxns} معاملة) مش بتتمسح.`
+                  : ' مفيش دروس ولا فلوس مرتبطة بيه.'}
+              </p>
+            )}
+          </div>
         ))}
         {isCenter && <p className="text-[11px] text-gray-400">السناتر مش بتتحذف من هنا.</p>}
       </div>
