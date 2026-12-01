@@ -140,6 +140,7 @@ export default function SettingsPage() {
               bimonthly: 'نصف شهري (15 و 30)',
               package: 'باقة',
               irregular: 'غير منتظم',
+              fixed_amount: 'بالمبلغ',
             };
             return (
               <div key={s.id} className={`bg-white rounded-xl p-3 shadow-sm border border-gray-100 ${!s.isActive ? 'opacity-50' : ''}`}>
@@ -152,6 +153,7 @@ export default function SettingsPage() {
                     {s.ratePerLesson && <p className="text-xs text-emerald-600">{formatCurrency(s.ratePerLesson)} / حصة</p>}
                     {s.monthlyRate && <p className="text-xs text-emerald-600">{formatCurrency(s.monthlyRate)} / شهر</p>}
                     {s.packageRate && <p className="text-xs text-emerald-600">{formatCurrency(s.packageRate)} / {s.packageLessons} حصة</p>}
+                    {s.fixedAmount !== undefined && s.paymentSchedule === 'fixed_amount' && <p className="text-xs text-emerald-600">{formatCurrency(s.fixedAmount)}</p>}
                     {s.roomRental && <p className="text-xs text-red-600">إيجار: {formatCurrency(s.roomRental)} / حصة</p>}
                   </div>
                   <div className="flex items-center gap-3">
@@ -397,6 +399,8 @@ function EditSourceModal({ sourceId, onClose }: { sourceId: string; onClose: () 
   const [pkgRate, setPkgRate] = useState(src?.packageRate !== undefined ? String(src.packageRate) : '');
   const [pkgLessons, setPkgLessons] = useState(src?.packageLessons !== undefined ? String(src.packageLessons) : '');
   const [room, setRoom] = useState(src?.roomRental !== undefined ? String(src.roomRental) : '');
+  const [fixed, setFixed] = useState(src?.fixedAmount !== undefined ? String(src.fixedAmount) : '');
+  const [confirmDel, setConfirmDel] = useState(false);
   if (!src) return null;
 
   const isCenter = src.type === 'center_student_pays' || src.type === 'center_pays';
@@ -412,10 +416,30 @@ function EditSourceModal({ sourceId, onClose }: { sourceId: string; onClose: () 
       packageRate: num(pkgRate, src.packageRate),
       packageLessons: num(pkgLessons, src.packageLessons),
       roomRental: num(room, src.roomRental),
+      fixedAmount: num(fixed, src.fixedAmount),
     };
     if (src.name === src.nameAr) updates.name = nameAr.trim();
     if (!isCenter) updates.type = type;
     db.updateIncomeSource(sourceId, updates);
+    app.refreshData();
+    onClose();
+  };
+
+  const linkedLessons = db.getLessons().filter(l => l.incomeSourceId === sourceId).length;
+  const linkedTxns = db.getTransactions().filter(t => t.incomeSourceId === sourceId).length;
+  const hasLinked = linkedLessons + linkedTxns > 0;
+  const handleDelete = () => {
+    if (!confirmDel) { setConfirmDel(true); return; }
+    if (hasLinked) {
+      db.updateIncomeSource(sourceId, { isActive: false });
+    } else {
+      db.deleteIncomeSource(sourceId);
+    }
+    app.refreshData();
+    onClose();
+  };
+  const handleRestore = () => {
+    db.updateIncomeSource(sourceId, { isActive: true });
     app.refreshData();
     onClose();
   };
@@ -467,6 +491,7 @@ function EditSourceModal({ sourceId, onClose }: { sourceId: string; onClose: () 
               { v: 'bimonthly' as const, l: 'نصف شهري' },
               { v: 'package' as const, l: 'باقة' },
               { v: 'irregular' as const, l: 'غير منتظم' },
+              { v: 'fixed_amount' as const, l: 'بالمبلغ' },
             ].map(t => (
               <button key={t.v} onClick={() => setSchedule(t.v)}
                 className={`p-2.5 rounded-xl text-xs font-bold ${schedule === t.v ? 'bg-emerald-600 text-white' : 'bg-gray-100 text-gray-600'}`}>
@@ -484,6 +509,7 @@ function EditSourceModal({ sourceId, onClose }: { sourceId: string; onClose: () 
             {field('عدد حصص الباقة', pkgLessons, setPkgLessons)}
           </>
         )}
+        {schedule === 'fixed_amount' && field('المبلغ (ج.م)', fixed, setFixed)}
         {src.roomRental !== undefined && field('إيجار القاعة لكل حصة (ج.م)', room, setRoom)}
 
         <p className="text-[11px] text-gray-500">التعديل بيغيّر الأرقام المعروضة من دلوقتي. الدروس والفلوس المسجلة قبل كده ما بتتغيرش.</p>
@@ -491,6 +517,26 @@ function EditSourceModal({ sourceId, onClose }: { sourceId: string; onClose: () 
           className="w-full bg-emerald-600 text-white py-4 rounded-xl font-bold disabled:opacity-50 active:scale-[0.98]">
           حفظ التعديل
         </button>
+        {!isCenter && (src.isActive ? (
+          <div className="space-y-1">
+            <button onClick={handleDelete}
+              className={`w-full py-3 rounded-xl font-bold text-sm ${confirmDel ? 'bg-red-600 text-white' : 'bg-red-50 text-red-600 border border-red-200'}`}>
+              {confirmDel ? (hasLinked ? 'تأكيد: إخفاء المصدر' : 'تأكيد الحذف') : '🗑️ حذف المصدر'}
+            </button>
+            {confirmDel && (
+              <p className="text-[11px] text-gray-500">
+                {hasLinked
+                  ? `المصدر ده عليه ${linkedLessons} درس و${linkedTxns} معاملة. هيتخفى من القوائم والاختيار بس، والدروس والفلوس المسجلة بتفضل زي ما هي وتقدر ترجّعه.`
+                  : 'مفيش دروس ولا فلوس مرتبطة بيه. هيتحذف نهائي.'}
+              </p>
+            )}
+          </div>
+        ) : (
+          <button onClick={handleRestore} className="w-full py-3 rounded-xl font-bold text-sm bg-emerald-50 text-emerald-700 border border-emerald-200">
+            ↩️ إرجاع المصدر
+          </button>
+        ))}
+        {isCenter && <p className="text-[11px] text-gray-400">السناتر مش بتتحذف من هنا.</p>}
       </div>
     </Modal>
   );

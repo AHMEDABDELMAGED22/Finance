@@ -1,7 +1,7 @@
 export type WalletType = 'cash' | 'vodafone_cash' | 'instapay';
 export type LessonStatus = 'completed' | 'cancelled' | 'postponed';
 export type TransactionType = 'income' | 'expense' | 'transfer';
-export type PaymentSchedule = 'per_lesson' | 'monthly' | 'bimonthly' | 'package' | 'irregular';
+export type PaymentSchedule = 'per_lesson' | 'monthly' | 'bimonthly' | 'package' | 'irregular' | 'fixed_amount';
 export type IncomeSourceType = 'center_student_pays' | 'center_pays' | 'self_collect' | 'online';
 
 export interface Wallet {
@@ -24,6 +24,8 @@ export interface IncomeSource {
   monthlyRate?: number;
   packageLessons?: number;
   packageRate?: number;
+  /** Tracked by a plain amount, not by lessons (e.g. money Ahmed has with someone else). */
+  fixedAmount?: number;
   roomRental?: number;
   notes?: string;
   isActive: boolean;
