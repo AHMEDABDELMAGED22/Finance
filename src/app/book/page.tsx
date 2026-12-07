@@ -6,6 +6,9 @@ import { formatCurrency, formatDate, getToday } from '@/lib/utils';
 import Modal from '@/components/Modal';
 import { BookTrack, WalletType } from '@/db/types';
 
+/** Center label used for names he adds by hand on this page. */
+const EXTRA_CENTER = 'مضاف بالاسم';
+
 const METHODS: { id: WalletType; label: string; icon: string }[] = [
   { id: 'instapay', label: 'إنستاباي', icon: '🏦' },
   { id: 'vodafone_cash', label: 'فودافون كاش', icon: '📱' },
@@ -130,6 +133,13 @@ export default function BookPage() {
     refresh();
   };
 
+  const removeExtra = () => {
+    if (!target || target.centerName !== EXTRA_CENTER) return;
+    db.deleteBookExtraStudent(target.key);
+    setTarget(null);
+    refresh();
+  };
+
   const addStudent = () => {
     const name = newName.trim();
     if (!name) return;
@@ -237,7 +247,7 @@ export default function BookPage() {
                 <button onClick={() => openRow(row)} className="flex-1 min-w-0 text-right">
                   <p className="font-bold text-sm text-gray-800 truncate">{row.name}</p>
                   <p className="text-[11px] text-gray-400 truncate">
-                    {paid ? `${m.icon} ${m.label} • ${formatDate(paid.date)}` : row.price != null ? 'لسه ما حوّلش' : 'حدد السعر الأول'}
+                    {paid ? `${m.icon} ${m.label} • ${formatDate(paid.date)}` : 'لسه ما حوّلش'}
                   </p>
                 </button>
 
@@ -333,6 +343,12 @@ export default function BookPage() {
             {target.payment && (
               <button onClick={untick} className="w-full text-xs text-red-500 py-1">
                 تراجع — شيل التحويل ده
+              </button>
+            )}
+
+            {target.centerName === EXTRA_CENTER && (
+              <button onClick={removeExtra} className="w-full text-xs text-gray-400 py-1">
+                🗑️ حذف الطالب من اللستة
               </button>
             )}
           </div>
