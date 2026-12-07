@@ -204,6 +204,42 @@ export interface CenterCycleStats {
 }
 
 
+// ==================== Review book (المذكرة) ====================
+
+/** Two prices: the Arabic-track students and the languages-track students. */
+export type BookTrack = 'arabic' | 'langs';
+
+export interface BookSettings {
+  id: string;
+  /** Price of one copy for the Arabic track. Empty until Ahmed sets it. */
+  arabicPrice?: number;
+  /** Price of one copy for the languages track. Empty until Ahmed sets it. */
+  langsPrice?: number;
+  updatedAt?: string;
+}
+
+/** A student added by name on the book page, for anyone not in a center's list. */
+export interface BookExtraStudent {
+  id: string;
+  name: string;
+  track: BookTrack;
+  createdAt: string;
+}
+
+/** One student who transferred the book price. The amount is frozen at the moment it was recorded. */
+export interface BookPayment {
+  id: string;
+  /** Center student id, or the extra-student id for a name added on the page. */
+  studentId: string;
+  studentName: string;
+  track: BookTrack;
+  amount: number;
+  date: string;
+  /** How the money reached him. Info on the row only: no wallet balance, no income. */
+  method: WalletType;
+  createdAt: string;
+}
+
 // ==================== Investments ====================
 
 export type HoldingKind = 'gold_pound' | 'gold_21' | 'gold_24' | 'gold_18' | 'usd' | 'custom';

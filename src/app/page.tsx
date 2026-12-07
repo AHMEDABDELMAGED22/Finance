@@ -15,7 +15,9 @@ export default function Dashboard() {
   const [editTxnId, setEditTxnId] = useState<string | null>(null);
   const [txnFilter, setTxnFilter] = useState<'all' | 'income' | 'expense'>('all');
   const [summaryMonth, setSummaryMonth] = useState<string>('');
+  const [book, setBook] = useState<{ paid: number; total: number } | null>(null);
   useEffect(() => { setSummaryMonth(currentMonthKey()); }, []);
+  useEffect(() => { const s = db.getBookSummary(); setBook({ paid: s.paid, total: s.total }); }, []);
   const summaryTotals = useMemo(() => {
     let income = 0;
     let expenses = 0;
@@ -217,6 +219,17 @@ export default function Dashboard() {
           <span className="text-sm font-medium text-emerald-800">حضور الفاروق</span>
         </Link>
       </div>
+
+      {/* المذكرة */}
+      <Link href="/book" className="flex items-center justify-between bg-white rounded-xl p-4 border border-gray-100 shadow-sm active:scale-[0.99]">
+        <div>
+          <p className="text-sm font-bold text-gray-800">📕 المذكرة</p>
+          <p className="text-[11px] text-gray-500 mt-0.5">
+            {book && book.total > 0 ? `حوّلوا ${new Intl.NumberFormat('ar-EG').format(book.paid)} من ${new Intl.NumberFormat('ar-EG').format(book.total)}` : 'سجل مين حوّل سعر المذكرة'}
+          </p>
+        </div>
+        <span className="text-gray-300">‹</span>
+      </Link>
 
       {/* Upcoming Obligations */}
       {app.obligations.filter(o => o.status === 'active').length > 0 && (

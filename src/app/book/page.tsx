@@ -1,0 +1,381 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import * as db from '@/db/database';
+import { formatCurrency, formatDate, getToday } from '@/lib/utils';
+import Modal from '@/components/Modal';
+import { BookTrack, WalletType } from '@/db/types';
+
+const METHODS: { id: WalletType; label: string; icon: string }[] = [
+  { id: 'instapay', label: 'إنستاباي', icon: '🏦' },
+  { id: 'vodafone_cash', label: 'فودافون كاش', icon: '📱' },
+  { id: 'cash', label: 'كاش', icon: '💵' },
+];
+
+/** أرقام عربية زي باقي الموقع. */
+function arNum(n: number): string {
+  return new Intl.NumberFormat('ar-EG').format(n);
+}
+
+/** يقبل الأرقام العربي والإنجليزي. */
+function normalizeDigits(s: string): string {
+  return s.replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+}
+
+function parseAmount(s: string): number {
+  const clean = normalizeDigits(s).replace(/[^\d.]/g, '');
+  const n = Number(clean);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function methodOf(id?: WalletType) {
+  return METHODS.find(m => m.id === id) ?? METHODS[0];
+}
+
+export default function BookPage() {
+  const [mounted, setMounted] = useState(false);
+  const [tick, setTick] = useState(0);
+  const refresh = () => setTick(t => t + 1);
+  void tick;
+
+  const [arabicPrice, setArabicPrice] = useState('');
+  const [langsPrice, setLangsPrice] = useState('');
+
+  // Record / edit one student
+  const [target, setTarget] = useState<db.BookRow | null>(null);
+  const [amount, setAmount] = useState('');
+  const [date, setDate] = useState('');
+  const [method, setMethod] = useState<WalletType>('instapay');
+
+  // Add a name by hand
+  const [showAdd, setShowAdd] = useState(false);
+  const [newName, setNewName] = useState('');
+  const [newTrack, setNewTrack] = useState<BookTrack>('arabic');
+
+  useEffect(() => {
+    const s = db.getBookSettings();
+    setArabicPrice(typeof s.arabicPrice === 'number' ? String(s.arabicPrice) : '');
+    setLangsPrice(typeof s.langsPrice === 'number' ? String(s.langsPrice) : '');
+    setMounted(true);
+  }, []);
+
+  const rows = mounted ? db.getBookRows() : [];
+  const sum = mounted ? db.getBookSummary() : null;
+
+  const groups: { title: string; rows: db.BookRow[] }[] = [];
+  rows.forEach(r => {
+    const title = r.group ? `${r.centerName} • ${r.group}` : r.centerName;
+    const last = groups[groups.length - 1];
+    if (last && last.title === title) last.rows.push(r);
+    else {
+      const found = groups.find(g => g.title === title);
+      if (found) found.rows.push(r);
+      else groups.push({ title, rows: [r] });
+    }
+  });
+
+  const unpaid = rows.filter(r => !r.payment);
+
+  const savePrice = (track: BookTrack, raw: string) => {
+    const digits = normalizeDigits(raw).replace(/[^\d]/g, '');
+    if (track === 'arabic') {
+      setArabicPrice(digits);
+      db.updateBookSettings({ arabicPrice: digits ? parseInt(digits, 10) : undefined });
+    } else {
+      setLangsPrice(digits);
+      db.updateBookSettings({ langsPrice: digits ? parseInt(digits, 10) : undefined });
+    }
+    refresh();
+  };
+
+  const openRow = (row: db.BookRow) => {
+    setTarget(row);
+    setAmount(row.payment ? String(row.payment.amount) : row.price != null ? String(row.price) : '');
+    setDate(row.payment?.date ?? getToday());
+    setMethod(row.payment?.method ?? 'instapay');
+  };
+
+  const saveRow = () => {
+    if (!target) return;
+    const amt = parseAmount(amount);
+    if (amt <= 0) return;
+    if (target.payment) {
+      db.updateBookPayment(target.payment.id, { amount: amt, date: date || getToday(), method });
+    } else {
+      db.addBookPayment({
+        studentId: target.key,
+        studentName: target.name,
+        track: target.track,
+        amount: amt,
+        date: date || getToday(),
+        method,
+      });
+    }
+    setTarget(null);
+    refresh();
+  };
+
+  const untick = () => {
+    if (!target?.payment) return;
+    db.deleteBookPayment(target.payment.id);
+    setTarget(null);
+    refresh();
+  };
+
+  const switchTrack = (row: db.BookRow) => {
+    const next: BookTrack = row.track === 'arabic' ? 'langs' : 'arabic';
+    db.setBookTrackOverride(row.key, next);
+    // A record keeps its amount; only its track label follows the switch.
+    if (row.payment) db.updateBookPayment(row.payment.id, { track: next });
+    refresh();
+  };
+
+  const addStudent = () => {
+    const name = newName.trim();
+    if (!name) return;
+    db.addBookExtraStudent(name, newTrack);
+    setNewName('');
+    setNewTrack('arabic');
+    setShowAdd(false);
+    refresh();
+  };
+
+  if (!mounted) return null;
+
+  return (
+    <div className="px-4 pt-6 pb-24 space-y-4">
+      <div>
+        <h1 className="text-xl font-bold text-gray-800">📕 المذكرة</h1>
+        <p className="text-sm text-gray-500">مين حوّل سعر المذكرة — كل الطلبة ما عدا أولى ثانوي</p>
+      </div>
+
+      {/* السعرين */}
+      <div className="bg-white rounded-xl p-4 border border-gray-100 shadow-sm space-y-3">
+        <p className="text-sm font-bold text-gray-800">سعر المذكرة</p>
+        <div className="grid grid-cols-2 gap-3">
+          <label className="block">
+            <span className="text-[11px] font-bold text-gray-500">عربي</span>
+            <input
+              inputMode="numeric"
+              value={arabicPrice}
+              onChange={e => savePrice('arabic', e.target.value)}
+              placeholder="لسه"
+              className="mt-1 w-full bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 text-sm font-extrabold text-gray-800 text-center"
+            />
+          </label>
+          <label className="block">
+            <span className="text-[11px] font-bold text-gray-500">لغات</span>
+            <input
+              inputMode="numeric"
+              value={langsPrice}
+              onChange={e => savePrice('langs', e.target.value)}
+              placeholder="لسه"
+              className="mt-1 w-full bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 text-sm font-extrabold text-gray-800 text-center"
+            />
+          </label>
+        </div>
+        <p className="text-[11px] text-gray-400">تغيير السعر مش بيغيّر اللي اتسجل قبل كده.</p>
+      </div>
+
+      {/* الإجمالي */}
+      {sum && (
+        <div className="bg-gray-900 text-white rounded-2xl p-4">
+          <div className="flex items-end justify-between">
+            <div>
+              <p className="text-xs text-gray-300">اللي حوّلوا</p>
+              <p className="text-3xl font-extrabold mt-1">
+                {arNum(sum.paid)}
+                <span className="text-base font-bold text-gray-400"> / {arNum(sum.total)}</span>
+              </p>
+            </div>
+            <div className="text-left">
+              <p className="text-xs text-gray-300">الإجمالي</p>
+              <p className="text-2xl font-extrabold text-emerald-400">{formatCurrency(sum.amount)}</p>
+            </div>
+          </div>
+          <div className="mt-3 pt-2 border-t border-white/10 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-gray-300">
+            <span>
+              عربي: {arNum(sum.arabicPaid)} من {arNum(sum.arabicTotal)} • {formatCurrency(sum.arabicAmount)}
+            </span>
+            <span>
+              لغات: {arNum(sum.langsPaid)} من {arNum(sum.langsTotal)} • {formatCurrency(sum.langsAmount)}
+            </span>
+          </div>
+          <p className="text-[10px] text-gray-400 mt-2">دفتر منفصل: مش بيدخل في الدخل ولا بيلمس المحافظ.</p>
+        </div>
+      )}
+
+      {rows.length === 0 && (
+        <div className="text-center py-10 text-gray-400">
+          <p className="text-4xl mb-2">📕</p>
+          <p>مفيش طلبة في السناتر لسه</p>
+        </div>
+      )}
+
+      {/* اللستة */}
+      {groups.map(g => (
+        <div key={g.title} className="space-y-2">
+          <p className="text-xs font-bold text-gray-500 px-1">{g.title}</p>
+          {g.rows.map(row => {
+            const paid = row.payment;
+            const m = methodOf(paid?.method);
+            return (
+              <div
+                key={row.key}
+                className={`bg-white rounded-xl border p-3 flex items-center gap-3 ${paid ? 'border-emerald-200' : 'border-gray-100'}`}
+              >
+                <button
+                  onClick={() => openRow(row)}
+                  className={`w-10 h-10 rounded-full flex items-center justify-center text-lg font-bold shrink-0 ${
+                    paid ? 'bg-emerald-600 text-white' : 'bg-gray-100 text-gray-400'
+                  }`}
+                  aria-label={paid ? 'مسجل' : 'سجل التحويل'}
+                >
+                  {paid ? '✓' : '○'}
+                </button>
+
+                <button onClick={() => openRow(row)} className="flex-1 min-w-0 text-right">
+                  <p className="font-bold text-sm text-gray-800 truncate">{row.name}</p>
+                  <p className="text-[11px] text-gray-400 truncate">
+                    {paid ? `${m.icon} ${m.label} • ${formatDate(paid.date)}` : row.price != null ? 'لسه ما حوّلش' : 'حدد السعر الأول'}
+                  </p>
+                </button>
+
+                <div className="text-left shrink-0 space-y-1">
+                  <p className={`text-sm font-extrabold ${paid ? 'text-emerald-700' : 'text-gray-300'}`}>
+                    {paid ? formatCurrency(paid.amount) : row.price != null ? formatCurrency(row.price) : '—'}
+                  </p>
+                  <button
+                    onClick={() => switchTrack(row)}
+                    className="block w-full text-[10px] px-2 py-0.5 rounded-full bg-gray-50 border border-gray-200 text-gray-500"
+                  >
+                    {row.track === 'langs' ? 'لغات' : 'عربي'}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ))}
+
+      {/* لسه ما حوّلوش */}
+      {unpaid.length > 0 && (
+        <div className="bg-white rounded-xl p-4 border border-gray-100">
+          <p className="text-sm font-bold text-gray-800">لسه ما حوّلوش ({arNum(unpaid.length)})</p>
+          <p className="text-xs text-gray-500 mt-1 leading-relaxed">{unpaid.map(r => r.name).join(' • ')}</p>
+        </div>
+      )}
+
+      <button onClick={() => setShowAdd(true)} className="w-full text-xs text-gray-400 py-2">
+        + إضافة طالب بالاسم
+      </button>
+
+      {/* سجل / عدّل تحويل */}
+      <Modal isOpen={!!target} onClose={() => setTarget(null)} title={target?.payment ? 'تعديل التحويل' : 'تسجيل تحويل'}>
+        {target && (
+          <div className="space-y-4">
+            <div className="bg-gray-50 rounded-xl p-3">
+              <p className="font-bold text-gray-800">{target.name}</p>
+              <p className="text-[11px] text-gray-500">
+                {target.group ? `${target.centerName} • ${target.group}` : target.centerName} •{' '}
+                {target.track === 'langs' ? 'لغات' : 'عربي'}
+              </p>
+            </div>
+
+            <label className="block">
+              <span className="text-xs font-bold text-gray-600">المبلغ</span>
+              <input
+                inputMode="numeric"
+                value={amount}
+                onChange={e => setAmount(e.target.value)}
+                placeholder="سعر المذكرة"
+                className="mt-1 w-full bg-gray-50 border border-gray-200 rounded-lg px-3 py-2.5 text-base font-extrabold text-gray-800 text-center"
+              />
+            </label>
+
+            <label className="block">
+              <span className="text-xs font-bold text-gray-600">التاريخ</span>
+              <input
+                type="date"
+                value={date}
+                onChange={e => setDate(e.target.value)}
+                className="mt-1 w-full bg-gray-50 border border-gray-200 rounded-lg px-3 py-2.5 text-sm font-bold text-gray-800"
+              />
+            </label>
+
+            <div>
+              <span className="text-xs font-bold text-gray-600">طريقة التحصيل</span>
+              <div className="grid grid-cols-3 gap-2 mt-1">
+                {METHODS.map(m => (
+                  <button
+                    key={m.id}
+                    onClick={() => setMethod(m.id)}
+                    className={`py-2 rounded-lg text-xs font-bold border ${
+                      method === m.id
+                        ? 'bg-emerald-600 text-white border-transparent'
+                        : 'bg-gray-50 text-gray-600 border-gray-200'
+                    }`}
+                  >
+                    {m.icon} {m.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <button
+              onClick={saveRow}
+              disabled={parseAmount(amount) <= 0}
+              className="w-full bg-emerald-600 text-white py-3 rounded-xl font-bold disabled:bg-gray-200 disabled:text-gray-400"
+            >
+              {target.payment ? 'حفظ التعديل' : 'تم التحويل ✓'}
+            </button>
+
+            {target.payment && (
+              <button onClick={untick} className="w-full text-xs text-red-500 py-1">
+                تراجع — شيل التحويل ده
+              </button>
+            )}
+          </div>
+        )}
+      </Modal>
+
+      {/* إضافة بالاسم */}
+      <Modal isOpen={showAdd} onClose={() => setShowAdd(false)} title="إضافة طالب بالاسم">
+        <div className="space-y-4">
+          <label className="block">
+            <span className="text-xs font-bold text-gray-600">الاسم</span>
+            <input
+              value={newName}
+              onChange={e => setNewName(e.target.value)}
+              placeholder="اسم الطالب"
+              className="mt-1 w-full bg-gray-50 border border-gray-200 rounded-lg px-3 py-2.5 text-sm font-bold text-gray-800"
+            />
+          </label>
+          <div>
+            <span className="text-xs font-bold text-gray-600">المسار</span>
+            <div className="grid grid-cols-2 gap-2 mt-1">
+              {(['arabic', 'langs'] as BookTrack[]).map(t => (
+                <button
+                  key={t}
+                  onClick={() => setNewTrack(t)}
+                  className={`py-2 rounded-lg text-xs font-bold border ${
+                    newTrack === t ? 'bg-emerald-600 text-white border-transparent' : 'bg-gray-50 text-gray-600 border-gray-200'
+                  }`}
+                >
+                  {t === 'langs' ? 'لغات' : 'عربي'}
+                </button>
+              ))}
+            </div>
+          </div>
+          <button
+            onClick={addStudent}
+            disabled={!newName.trim()}
+            className="w-full bg-emerald-600 text-white py-3 rounded-xl font-bold disabled:bg-gray-200 disabled:text-gray-400"
+          >
+            إضافة
+          </button>
+        </div>
+      </Modal>
+    </div>
+  );
+}

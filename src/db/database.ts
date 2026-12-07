@@ -5,7 +5,8 @@ import {
   ExpenseCategory, Obligation, AppSettings,
   WalletType, TransactionType,
   CenterStudent, StudentSession, StudentPayment, CenterSettlement, CenterGroupSession, CenterCycleStats,
-  CenterGroupCollection, Holding, AttendanceRecord, AttendanceCollection
+  CenterGroupCollection, Holding, AttendanceRecord, AttendanceCollection,
+  BookSettings, BookTrack, BookExtraStudent, BookPayment
 } from './types';
 
 const STORAGE_KEYS = {
@@ -1263,6 +1264,10 @@ export function exportAllData(): string {
     groupCollections: getGroupCollections(),
     owedLedger: getOwedLedger(),
     collectedCycles: getStore<{ centerId: string; cycleNumber: number }>(CENTER_KEYS.cycleCollected),
+    bookSettings: [getBookSettings()],
+    bookPayments: getBookPayments(),
+    bookExtraStudents: getBookExtraStudents(),
+    bookTracks: getStore<{ id: string; track: BookTrack }>(BOOK_KEYS.tracks),
   };
   return JSON.stringify(data, null, 2);
 }
@@ -1288,6 +1293,10 @@ export function importAllData(jsonString: string): boolean {
     if (data.groupCollections) setStore(CENTER_KEYS.groupCollections, data.groupCollections);
     if (data.owedLedger) setStore(OWED_KEY, data.owedLedger);
     if (data.collectedCycles) setStore(CENTER_KEYS.cycleCollected, data.collectedCycles);
+    if (data.bookSettings) setStore(BOOK_KEYS.settings, data.bookSettings);
+    if (data.bookPayments) setStore(BOOK_KEYS.payments, data.bookPayments);
+    if (data.bookExtraStudents) setStore(BOOK_KEYS.extras, data.bookExtraStudents);
+    if (data.bookTracks) setStore(BOOK_KEYS.tracks, data.bookTracks);
     return true;
   } catch (e) {
     console.error('Import failed:', e);
@@ -1558,4 +1567,173 @@ export function deleteOwedEntry(personId: string, entryId: string): void {
 }
 export function deleteOwedPerson(personId: string): void {
   setStore(OWED_KEY, getOwedLedger().filter(x => x.id !== personId));
+}
+
+// ==================== المذكرة: who transferred the review-book price ====================
+// Standalone: two prices of his own and one record per student. Nothing here
+// touches wallets, transactions or center money.
+const BOOK_KEYS = {
+  settings: 'mmm_book_settings',
+  payments: 'mmm_book_payments',
+  extras: 'mmm_book_extra_students',
+  tracks: 'mmm_book_tracks',
+} as const;
+
+export function getBookSettings(): BookSettings {
+  const rows = getStore<BookSettings>(BOOK_KEYS.settings);
+  return rows[0] ?? { id: 'book_settings' };
+}
+
+export function updateBookSettings(updates: Partial<Pick<BookSettings, 'arabicPrice' | 'langsPrice'>>): BookSettings {
+  const next: BookSettings = { ...getBookSettings(), ...updates, updatedAt: new Date().toISOString() };
+  setStore(BOOK_KEYS.settings, [next]);
+  return next;
+}
+
+export function getBookPayments(): BookPayment[] {
+  return getStore<BookPayment>(BOOK_KEYS.payments);
+}
+
+/** One record per student: recording again replaces the old one. */
+export function addBookPayment(input: Omit<BookPayment, 'id' | 'createdAt'>): BookPayment {
+  const list = getBookPayments().filter(p => p.studentId !== input.studentId);
+  const payment: BookPayment = { ...input, id: generateId(), createdAt: new Date().toISOString() };
+  list.push(payment);
+  setStore(BOOK_KEYS.payments, list);
+  return payment;
+}
+
+export function updateBookPayment(id: string, updates: Partial<Pick<BookPayment, 'amount' | 'date' | 'method' | 'track'>>): void {
+  const list = getBookPayments();
+  const idx = list.findIndex(p => p.id === id);
+  if (idx === -1) return;
+  list[idx] = { ...list[idx], ...updates };
+  setStore(BOOK_KEYS.payments, list);
+}
+
+/** Unticking a student drops his record, so it can be recorded again cleanly. */
+export function deleteBookPayment(id: string): void {
+  setStore(BOOK_KEYS.payments, getBookPayments().filter(p => p.id !== id));
+}
+
+export function getBookExtraStudents(): BookExtraStudent[] {
+  return getStore<BookExtraStudent>(BOOK_KEYS.extras);
+}
+
+export function addBookExtraStudent(name: string, track: BookTrack): BookExtraStudent {
+  const list = getBookExtraStudents();
+  const student: BookExtraStudent = { id: generateId(), name, track, createdAt: new Date().toISOString() };
+  list.push(student);
+  setStore(BOOK_KEYS.extras, list);
+  return student;
+}
+
+export function deleteBookExtraStudent(id: string): void {
+  setStore(BOOK_KEYS.extras, getBookExtraStudents().filter(s => s.id !== id));
+  setStore(BOOK_KEYS.payments, getBookPayments().filter(p => p.studentId !== id));
+}
+
+/** Per-student track, for a student whose group is empty or the group is mixed. */
+export function getBookTrackOverrides(): Record<string, BookTrack> {
+  const map: Record<string, BookTrack> = {};
+  getStore<{ id: string; track: BookTrack }>(BOOK_KEYS.tracks).forEach(r => {
+    if (r && r.id) map[r.id] = r.track;
+  });
+  return map;
+}
+
+export function setBookTrackOverride(id: string, track: BookTrack): void {
+  const rows = getStore<{ id: string; track: BookTrack }>(BOOK_KEYS.tracks).filter(r => r.id !== id);
+  rows.push({ id, track });
+  setStore(BOOK_KEYS.tracks, rows);
+}
+
+/** «أولى ثانوي» is the one group that does not take the book. */
+const BOOK_EXCLUDED_GROUP = /أولى\s*ثانوي|اولى\s*ثانوي/;
+
+export function isBookEligible(st: CenterStudent): boolean {
+  return st.isActive && !BOOK_EXCLUDED_GROUP.test(st.group || '');
+}
+
+/** Arabic track unless the group says لغات. */
+export function bookTrackOfGroup(group?: string): BookTrack {
+  return /لغات/.test(group || '') ? 'langs' : 'arabic';
+}
+
+export interface BookRow {
+  /** Center student id, or the extra-student id for a name added on the page. */
+  key: string;
+  name: string;
+  group?: string;
+  centerName: string;
+  track: BookTrack;
+  price: number | null;
+  payment?: BookPayment;
+}
+
+function bookPriceFor(track: BookTrack, settings: BookSettings): number | null {
+  const v = track === 'langs' ? settings.langsPrice : settings.arabicPrice;
+  return typeof v === 'number' && v > 0 ? v : null;
+}
+
+/** Every student who takes the book, from the four centers' lists, plus names added by hand. */
+export function getBookRows(): BookRow[] {
+  const settings = getBookSettings();
+  const overrides = getBookTrackOverrides();
+  const payments = getBookPayments();
+  const byStudent: Record<string, BookPayment> = {};
+  payments.forEach(p => { byStudent[p.studentId] = p; });
+  const sourceName = (id: string) => getIncomeSources().find(s => s.id === id)?.nameAr || '';
+
+  const rows: BookRow[] = getCenterStudents()
+    .filter(isBookEligible)
+    .map(st => {
+      const track = overrides[st.id] ?? bookTrackOfGroup(st.group);
+      return {
+        key: st.id,
+        name: st.name,
+        group: st.group,
+        centerName: sourceName(st.centerId),
+        track,
+        price: bookPriceFor(track, settings),
+        payment: byStudent[st.id],
+      };
+    });
+
+  getBookExtraStudents().forEach(ex => {
+    const track = overrides[ex.id] ?? ex.track;
+    rows.push({
+      key: ex.id,
+      name: ex.name,
+      group: undefined,
+      centerName: 'مضاف بالاسم',
+      track,
+      price: bookPriceFor(track, settings),
+      payment: byStudent[ex.id],
+    });
+  });
+
+  return rows;
+}
+
+export function getBookSummary() {
+  const rows = getBookRows();
+  const paidRows = rows.filter(r => !!r.payment);
+  const sumOf = (list: BookRow[]) => list.reduce((s, r) => s + (r.payment?.amount || 0), 0);
+  const arabicAll = rows.filter(r => r.track === 'arabic');
+  const langsAll = rows.filter(r => r.track === 'langs');
+  // The breakdown counts the track the money was recorded under, not the current one.
+  const arabicPaid = paidRows.filter(r => (r.payment?.track ?? r.track) === 'arabic');
+  const langsPaid = paidRows.filter(r => (r.payment?.track ?? r.track) === 'langs');
+  return {
+    total: rows.length,
+    paid: paidRows.length,
+    amount: sumOf(paidRows),
+    arabicTotal: arabicAll.length,
+    langsTotal: langsAll.length,
+    arabicPaid: arabicPaid.length,
+    langsPaid: langsPaid.length,
+    arabicAmount: sumOf(arabicPaid),
+    langsAmount: sumOf(langsPaid),
+  };
 }
