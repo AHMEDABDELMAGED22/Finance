@@ -215,6 +215,12 @@ export interface BookSettings {
   arabicPrice?: number;
   /** Price of one copy for the languages track. Empty until Ahmed sets it. */
   langsPrice?: number;
+  /** How many copies he printed. Empty means "the same as the number of book students". */
+  printCopies?: number;
+  /** What one printed copy costs him. */
+  costPerCopy?: number;
+  /** Shipping for the printed batch, one total number. */
+  shippingCost?: number;
   updatedAt?: string;
 }
 

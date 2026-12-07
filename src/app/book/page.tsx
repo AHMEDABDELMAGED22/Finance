@@ -43,6 +43,9 @@ export default function BookPage() {
 
   const [arabicPrice, setArabicPrice] = useState('');
   const [langsPrice, setLangsPrice] = useState('');
+  const [printCopies, setPrintCopies] = useState('');
+  const [costPerCopy, setCostPerCopy] = useState('');
+  const [shipping, setShipping] = useState('');
 
   // Record / edit one student
   const [target, setTarget] = useState<db.BookRow | null>(null);
@@ -59,6 +62,9 @@ export default function BookPage() {
     const s = db.getBookSettings();
     setArabicPrice(typeof s.arabicPrice === 'number' ? String(s.arabicPrice) : '');
     setLangsPrice(typeof s.langsPrice === 'number' ? String(s.langsPrice) : '');
+    setPrintCopies(typeof s.printCopies === 'number' ? String(s.printCopies) : '');
+    setCostPerCopy(typeof s.costPerCopy === 'number' ? String(s.costPerCopy) : '');
+    setShipping(typeof s.shippingCost === 'number' ? String(s.shippingCost) : '');
     setMounted(true);
   }, []);
 
@@ -79,6 +85,16 @@ export default function BookPage() {
 
   const unpaid = rows.filter(r => !r.payment);
 
+  // التكلفة والربح: عدد النسخ يبدأ بعدد طلبة المذكرة لو ما كتبش رقم بنفسه.
+  const copies = printCopies ? parseInt(printCopies, 10) : sum?.total ?? 0;
+  const perCopy = costPerCopy ? parseInt(costPerCopy, 10) : null;
+  const shippingValue = shipping ? parseInt(shipping, 10) : 0;
+  const totalCost = perCopy != null ? copies * perCopy + shippingValue : null;
+  const collected = sum?.amount ?? 0;
+  const profit = totalCost != null ? collected - totalCost : null;
+  const soldCopies = sum?.paid ?? 0;
+  const leftCopies = Math.max(0, copies - soldCopies);
+
   const savePrice = (track: BookTrack, raw: string) => {
     const digits = normalizeDigits(raw).replace(/[^\d]/g, '');
     if (track === 'arabic') {
@@ -87,6 +103,22 @@ export default function BookPage() {
     } else {
       setLangsPrice(digits);
       db.updateBookSettings({ langsPrice: digits ? parseInt(digits, 10) : undefined });
+    }
+    refresh();
+  };
+
+  const saveMoney = (field: 'printCopies' | 'costPerCopy' | 'shippingCost', raw: string) => {
+    const digits = normalizeDigits(raw).replace(/[^\d]/g, '');
+    const value = digits ? parseInt(digits, 10) : undefined;
+    if (field === 'printCopies') {
+      setPrintCopies(digits);
+      db.updateBookSettings({ printCopies: value });
+    } else if (field === 'costPerCopy') {
+      setCostPerCopy(digits);
+      db.updateBookSettings({ costPerCopy: value });
+    } else {
+      setShipping(digits);
+      db.updateBookSettings({ shippingCost: value });
     }
     refresh();
   };
@@ -214,6 +246,69 @@ export default function BookPage() {
           <p className="text-[10px] text-gray-400 mt-2">دفتر منفصل: مش بيدخل في الدخل ولا بيلمس المحافظ.</p>
         </div>
       )}
+
+      {/* التكلفة والربح */}
+      <div className="bg-white rounded-xl p-4 border border-gray-100 shadow-sm space-y-3">
+        <p className="text-sm font-bold text-gray-800">التكلفة والربح</p>
+        <div className="grid grid-cols-3 gap-2">
+          <label className="block">
+            <span className="text-[11px] font-bold text-gray-500">نسخ مطبوعة</span>
+            <input
+              inputMode="numeric"
+              value={printCopies}
+              onChange={e => saveMoney('printCopies', e.target.value)}
+              placeholder={arNum(sum?.total ?? 0)}
+              className="mt-1 w-full bg-gray-50 border border-gray-200 rounded-lg px-2 py-2 text-sm font-extrabold text-gray-800 text-center"
+            />
+          </label>
+          <label className="block">
+            <span className="text-[11px] font-bold text-gray-500">تكلفة النسخة</span>
+            <input
+              inputMode="numeric"
+              value={costPerCopy}
+              onChange={e => saveMoney('costPerCopy', e.target.value)}
+              placeholder="—"
+              className="mt-1 w-full bg-gray-50 border border-gray-200 rounded-lg px-2 py-2 text-sm font-extrabold text-gray-800 text-center"
+            />
+          </label>
+          <label className="block">
+            <span className="text-[11px] font-bold text-gray-500">الشحن</span>
+            <input
+              inputMode="numeric"
+              value={shipping}
+              onChange={e => saveMoney('shippingCost', e.target.value)}
+              placeholder="٠"
+              className="mt-1 w-full bg-gray-50 border border-gray-200 rounded-lg px-2 py-2 text-sm font-extrabold text-gray-800 text-center"
+            />
+          </label>
+        </div>
+
+        <div className="bg-gray-50 rounded-xl p-3 space-y-1.5">
+          <div className="flex items-center justify-between text-sm">
+            <span className="text-gray-600">التكلفة الكلية</span>
+            <span className="font-bold text-gray-800">{totalCost != null ? formatCurrency(totalCost) : '—'}</span>
+          </div>
+          <div className="flex items-center justify-between text-sm">
+            <span className="text-gray-600">المحصّل</span>
+            <span className="font-bold text-emerald-700">{formatCurrency(collected)}</span>
+          </div>
+          <div className="flex items-center justify-between text-sm border-t border-gray-200 pt-1.5">
+            <span className="font-bold text-gray-700">الربح</span>
+            <span
+              className={`text-base font-extrabold ${
+                profit == null ? 'text-gray-300' : profit >= 0 ? 'text-emerald-700' : 'text-red-600'
+              }`}
+            >
+              {profit != null ? formatCurrency(profit) : '—'}
+            </span>
+          </div>
+        </div>
+
+        <p className="text-[11px] text-gray-500">
+          اتباع {arNum(soldCopies)} من {arNum(copies)} نسخة • فاضل {arNum(leftCopies)}
+        </p>
+        {perCopy == null && <p className="text-[11px] text-amber-600">اكتب تكلفة النسخة عشان الربح يتحسب.</p>}
+      </div>
 
       {rows.length === 0 && (
         <div className="text-center py-10 text-gray-400">

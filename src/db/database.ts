@@ -1609,7 +1609,7 @@ export function getBookSettings(): BookSettings {
   return seeded;
 }
 
-export function updateBookSettings(updates: Partial<Pick<BookSettings, 'arabicPrice' | 'langsPrice'>>): BookSettings {
+export function updateBookSettings(updates: Partial<Pick<BookSettings, 'arabicPrice' | 'langsPrice' | 'printCopies' | 'costPerCopy' | 'shippingCost'>>): BookSettings {
   const next: BookSettings = { ...getBookSettings(), ...updates, updatedAt: new Date().toISOString() };
   setStore(BOOK_KEYS.settings, [next]);
   return next;
