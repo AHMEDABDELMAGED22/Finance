@@ -1579,22 +1579,34 @@ const BOOK_KEYS = {
   tracks: 'mmm_book_tracks',
 } as const;
 
-// One-time: Ahmed set the Arabic price at 160 (2026-12-07). Fills an empty value only,
-// so a price he typed himself is never overwritten and a cleared one stays cleared.
+// One-time prices Ahmed set: Arabic 160, languages 200 (2026-12-07). Each seed fills an
+// empty value only, so a price he typed himself is never overwritten and a cleared one stays cleared.
 const BOOK_ARABIC_PRICE_FLAG = 'mmm_migr_book_arabic_160_v1';
+const BOOK_LANGS_PRICE_FLAG = 'mmm_migr_book_langs_200_v1';
 
 export function getBookSettings(): BookSettings {
   const rows = getStore<BookSettings>(BOOK_KEYS.settings);
-  const current = rows[0] ?? { id: 'book_settings' };
-  if (typeof window !== 'undefined' && !localStorage.getItem(BOOK_ARABIC_PRICE_FLAG)) {
+  let current = rows[0] ?? { id: 'book_settings' };
+  if (typeof window === 'undefined') return current;
+  let changed = false;
+  if (!localStorage.getItem(BOOK_ARABIC_PRICE_FLAG)) {
     localStorage.setItem(BOOK_ARABIC_PRICE_FLAG, '1');
     if (typeof current.arabicPrice !== 'number') {
-      const seeded: BookSettings = { ...current, arabicPrice: 160, updatedAt: new Date().toISOString() };
-      setStore(BOOK_KEYS.settings, [seeded]);
-      return seeded;
+      current = { ...current, arabicPrice: 160 };
+      changed = true;
     }
   }
-  return current;
+  if (!localStorage.getItem(BOOK_LANGS_PRICE_FLAG)) {
+    localStorage.setItem(BOOK_LANGS_PRICE_FLAG, '1');
+    if (typeof current.langsPrice !== 'number') {
+      current = { ...current, langsPrice: 200 };
+      changed = true;
+    }
+  }
+  if (!changed) return current;
+  const seeded: BookSettings = { ...current, updatedAt: new Date().toISOString() };
+  setStore(BOOK_KEYS.settings, [seeded]);
+  return seeded;
 }
 
 export function updateBookSettings(updates: Partial<Pick<BookSettings, 'arabicPrice' | 'langsPrice'>>): BookSettings {
