@@ -60,11 +60,14 @@ export default function SurplusPage() {
 
   const gam3eyaNote = (() => {
     if (!calc.hasPlan) return 'مفيش أقساط جمعية مسجلة';
-    const left = calc.instalmentsLeft > 0 ? `باقي ${calc.instalmentsLeft} أقساط` : 'خلصت';
-    if (calc.paidInstalments > 0) {
-      return `دفعت ${formatCurrency(calc.paidInstalments)} ${calc.isCurrent ? 'الشهر ده' : 'في الشهر ده'} • ${left}`;
+    // في الشهور اللي فاتت السطر بيتكلم عن الشهر ده بس، مش عن حالة الخطة النهارده.
+    if (!calc.isCurrent) {
+      return calc.paidInstalments > 0
+        ? `دفعت ${formatCurrency(calc.paidInstalments)} في الشهر ده`
+        : 'مفيش أقساط متسجلة في الشهر ده';
     }
-    if (!calc.isCurrent) return `مفيش أقساط متسجلة في الشهر ده • ${left}`;
+    const left = calc.instalmentsLeft > 0 ? `باقي ${calc.instalmentsLeft} أقساط` : 'خلصت';
+    if (calc.paidInstalments > 0) return `دفعت ${formatCurrency(calc.paidInstalments)} الشهر ده • ${left}`;
     if (calc.dueNow > 0) return `مستحق الشهر ده ولسه متدفعش • ${left}`;
     return `مفيش قسط مستحق الشهر ده • ${left}`;
   })();
