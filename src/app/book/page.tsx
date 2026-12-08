@@ -47,6 +47,12 @@ export default function BookPage() {
   const [costPerCopy, setCostPerCopy] = useState('');
   const [shipping, setShipping] = useState('');
 
+  // A payment he made himself toward the printing
+  const [showPay, setShowPay] = useState(false);
+  const [payAmount, setPayAmount] = useState('');
+  const [payDate, setPayDate] = useState('');
+  const [payMethod, setPayMethod] = useState<WalletType>('instapay');
+
   // Record / edit one student
   const [target, setTarget] = useState<db.BookRow | null>(null);
   const [amount, setAmount] = useState('');
@@ -120,6 +126,21 @@ export default function BookPage() {
       setShipping(digits);
       db.updateBookSettings({ shippingCost: value });
     }
+    refresh();
+  };
+
+  const openPay = () => {
+    setPayAmount('');
+    setPayDate(getToday());
+    setPayMethod('instapay');
+    setShowPay(true);
+  };
+
+  const savePay = () => {
+    const amt = parseAmount(payAmount);
+    if (amt <= 0) return;
+    db.addBookPrintPayment({ amount: amt, date: payDate || getToday(), method: payMethod });
+    setShowPay(false);
     refresh();
   };
 
@@ -283,6 +304,13 @@ export default function BookPage() {
           </label>
         </div>
 
+        <button
+          onClick={openPay}
+          className="w-full bg-emerald-600 text-white py-2.5 rounded-xl text-sm font-bold"
+        >
+          💸 دفعت من جيبي
+        </button>
+
         <div className="bg-gray-50 rounded-xl p-3 space-y-1.5">
           <div className="flex items-center justify-between text-sm">
             <span className="text-gray-600">التكلفة الكلية</span>
@@ -370,6 +398,63 @@ export default function BookPage() {
           <p className="text-xs text-gray-500 mt-1 leading-relaxed">{unpaid.map(r => r.name).join(' • ')}</p>
         </div>
       )}
+
+      {/* دفعة طباعة من جيبه */}
+      <Modal isOpen={showPay} onClose={() => setShowPay(false)} title="دفعت من جيبي">
+        <div className="space-y-4">
+          <label className="block">
+            <span className="text-xs font-bold text-gray-600">المبلغ</span>
+            <input
+              inputMode="numeric"
+              value={payAmount}
+              onChange={e => setPayAmount(e.target.value)}
+              placeholder="اللي دفعته"
+              className="mt-1 w-full bg-gray-50 border border-gray-200 rounded-lg px-3 py-2.5 text-base font-extrabold text-gray-800 text-center"
+            />
+          </label>
+
+          <div>
+            <span className="text-xs font-bold text-gray-600">دفعت من</span>
+            <div className="grid grid-cols-3 gap-2 mt-1">
+              {METHODS.map(m => (
+                <button
+                  key={m.id}
+                  onClick={() => setPayMethod(m.id)}
+                  className={`py-2 rounded-lg text-xs font-bold border ${
+                    payMethod === m.id
+                      ? 'bg-emerald-600 text-white border-transparent'
+                      : 'bg-gray-50 text-gray-600 border-gray-200'
+                  }`}
+                >
+                  {m.icon} {m.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <label className="block">
+            <span className="text-xs font-bold text-gray-600">التاريخ</span>
+            <input
+              type="date"
+              value={payDate}
+              onChange={e => setPayDate(e.target.value)}
+              className="mt-1 w-full bg-gray-50 border border-gray-200 rounded-lg px-3 py-2.5 text-sm font-bold text-gray-800"
+            />
+          </label>
+
+          <p className="text-[11px] text-gray-500 text-center leading-relaxed">
+            المبلغ هيتخصم من رصيد {methodOf(payMethod).label} وهيبان في المصاريف تحت «طباعة المذكرة».
+          </p>
+
+          <button
+            onClick={savePay}
+            disabled={parseAmount(payAmount) <= 0}
+            className="w-full bg-emerald-600 text-white py-3 rounded-xl font-bold disabled:bg-gray-200 disabled:text-gray-400"
+          >
+            تم ✓
+          </button>
+        </div>
+      </Modal>
 
       <button onClick={() => setShowAdd(true)} className="w-full text-xs text-gray-400 py-2">
         + إضافة طالب بالاسم

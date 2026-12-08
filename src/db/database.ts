@@ -6,7 +6,7 @@ import {
   WalletType, TransactionType,
   CenterStudent, StudentSession, StudentPayment, CenterSettlement, CenterGroupSession, CenterCycleStats,
   CenterGroupCollection, Holding, AttendanceRecord, AttendanceCollection,
-  BookSettings, BookTrack, BookExtraStudent, BookPayment
+  BookSettings, BookTrack, BookExtraStudent, BookPayment, BookPrintPayment
 } from './types';
 
 const STORAGE_KEYS = {
@@ -20,6 +20,9 @@ const STORAGE_KEYS = {
   settings: 'mmm_settings',
   holdings: 'mmm_holdings',
 } as const;
+
+/** Expenses from the book page land under this category, apart from every other expense. */
+const BOOK_EXPENSE_CATEGORY = 'طباعة المذكرة';
 
 function generateId(): string {
   return Date.now().toString(36) + Math.random().toString(36).substr(2, 9);
@@ -520,6 +523,11 @@ export function getExpenseCategories(): ExpenseCategory[] {
     setStore(STORAGE_KEYS.expenseCategories, defaults);
     return defaults;
   }
+  // A category added after his data existed still shows up, once.
+  if (!cats.some(c => c.nameAr === BOOK_EXPENSE_CATEGORY)) {
+    cats.push({ id: 'cat_book_print', name: 'Book Printing', nameAr: BOOK_EXPENSE_CATEGORY, icon: '📕', isDefault: true, createdAt: new Date().toISOString() });
+    setStore(STORAGE_KEYS.expenseCategories, cats);
+  }
   return cats;
 }
 
@@ -547,6 +555,7 @@ function getDefaultExpenseCategories(): ExpenseCategory[] {
     { id: 'cat_work', name: 'Teaching / Work', nameAr: 'تدريس / شغل', icon: '💼', isDefault: true, createdAt: new Date().toISOString() },
     { id: 'cat_rental', name: 'Room Rental', nameAr: 'إيجار قاعة', icon: '🏠', isDefault: true, createdAt: new Date().toISOString() },
     { id: 'cat_center_share', name: 'Center Share', nameAr: 'نصيب السنتر', icon: '🏫', isDefault: true, createdAt: new Date().toISOString() },
+    { id: 'cat_book_print', name: 'Book Printing', nameAr: BOOK_EXPENSE_CATEGORY, icon: '📕', isDefault: true, createdAt: new Date().toISOString() },
     { id: 'cat_other', name: 'Other', nameAr: 'أخرى', icon: '📦', isDefault: true, createdAt: new Date().toISOString() },
   ];
 }
@@ -1268,6 +1277,7 @@ export function exportAllData(): string {
     bookPayments: getBookPayments(),
     bookExtraStudents: getBookExtraStudents(),
     bookTracks: getStore<{ id: string; track: BookTrack }>(BOOK_KEYS.tracks),
+    bookPrintPayments: getBookPrintPayments(),
   };
   return JSON.stringify(data, null, 2);
 }
@@ -1297,6 +1307,7 @@ export function importAllData(jsonString: string): boolean {
     if (data.bookPayments) setStore(BOOK_KEYS.payments, data.bookPayments);
     if (data.bookExtraStudents) setStore(BOOK_KEYS.extras, data.bookExtraStudents);
     if (data.bookTracks) setStore(BOOK_KEYS.tracks, data.bookTracks);
+    if (data.bookPrintPayments) setStore(BOOK_KEYS.printPayments, data.bookPrintPayments);
     return true;
   } catch (e) {
     console.error('Import failed:', e);
@@ -1577,6 +1588,7 @@ const BOOK_KEYS = {
   payments: 'mmm_book_payments',
   extras: 'mmm_book_extra_students',
   tracks: 'mmm_book_tracks',
+  printPayments: 'mmm_book_print_payments',
 } as const;
 
 // One-time prices Ahmed set: Arabic 160, languages 200 (2026-12-07). Each seed fills an
@@ -1617,6 +1629,42 @@ export function updateBookSettings(updates: Partial<Pick<BookSettings, 'arabicPr
 
 export function getBookPayments(): BookPayment[] {
   return getStore<BookPayment>(BOOK_KEYS.payments);
+}
+
+/** The wallet a payment method came out of. */
+export function walletIdForMethod(method: WalletType): string {
+  const wallets = getWallets();
+  return wallets.find(w => w.type === method)?.id ?? wallets[0]?.id ?? 'wallet_cash';
+}
+
+/** Every payment he made himself toward printing, newest last. */
+export function getBookPrintPayments(): BookPrintPayment[] {
+  return getStore<BookPrintPayment>(BOOK_KEYS.printPayments);
+}
+
+/**
+ * One payment of his own toward the printing: it leaves the wallet he paid from and lands in
+ * the normal expenses list under «طباعة المذكرة», so it is not a book-page-only number.
+ */
+export function addBookPrintPayment(input: { amount: number; date: string; method: WalletType }): BookPrintPayment {
+  const walletId = walletIdForMethod(input.method);
+  const txn = addExpense(input.amount, BOOK_EXPENSE_CATEGORY, walletId, input.date, BOOK_EXPENSE_CATEGORY);
+  const payment: BookPrintPayment = {
+    id: generateId(),
+    amount: input.amount,
+    date: input.date,
+    method: input.method,
+    walletId,
+    transactionId: txn.id,
+    createdAt: new Date().toISOString(),
+  };
+  setStore(BOOK_KEYS.printPayments, [...getBookPrintPayments(), payment]);
+  return payment;
+}
+
+/** What he has paid of the printing cost out of his own money so far. */
+export function getBookPrintTotal(): number {
+  return getBookPrintPayments().reduce((sum, p) => sum + p.amount, 0);
 }
 
 /** One record per student: recording again replaces the old one. */

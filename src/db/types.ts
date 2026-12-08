@@ -246,6 +246,22 @@ export interface BookPayment {
   createdAt: string;
 }
 
+/**
+ * One payment Ahmed made himself toward printing the book. The money leaves the wallet he
+ * chose, and the matching expense transaction keeps it in the normal expenses list.
+ */
+export interface BookPrintPayment {
+  id: string;
+  amount: number;
+  date: string;
+  /** How he paid. */
+  method: WalletType;
+  walletId: string;
+  /** The expense transaction behind it, so editing or removing it moves the money back. */
+  transactionId?: string;
+  createdAt: string;
+}
+
 // ==================== Investments ====================
 
 export type HoldingKind = 'gold_pound' | 'gold_21' | 'gold_24' | 'gold_18' | 'usd' | 'custom';
