@@ -1667,6 +1667,39 @@ export function getBookPrintTotal(): number {
   return getBookPrintPayments().reduce((sum, p) => sum + p.amount, 0);
 }
 
+/** Editing a payment moves the money with it: another wallet refunds the old one and charges the new. */
+export function updateBookPrintPayment(id: string, updates: { amount: number; date: string; method: WalletType }): void {
+  const list = getBookPrintPayments();
+  const idx = list.findIndex(p => p.id === id);
+  if (idx === -1) return;
+  const old = list[idx];
+  const walletId = walletIdForMethod(updates.method);
+  const stillThere = !!old.transactionId && getTransactions().some(t => t.id === old.transactionId);
+  if (old.transactionId && stillThere) {
+    updateTransaction(old.transactionId, {
+      amount: updates.amount,
+      walletId,
+      date: updates.date,
+      category: BOOK_EXPENSE_CATEGORY,
+      description: BOOK_EXPENSE_CATEGORY,
+    });
+  } else {
+    const txn = addExpense(updates.amount, BOOK_EXPENSE_CATEGORY, walletId, updates.date, BOOK_EXPENSE_CATEGORY);
+    old.transactionId = txn.id;
+  }
+  list[idx] = { ...old, amount: updates.amount, date: updates.date, method: updates.method, walletId };
+  setStore(BOOK_KEYS.printPayments, list);
+}
+
+/** Removing a payment puts the money back in the wallet it came from. */
+export function deleteBookPrintPayment(id: string): void {
+  const list = getBookPrintPayments();
+  const target = list.find(p => p.id === id);
+  if (!target) return;
+  if (target.transactionId) deleteTransaction(target.transactionId);
+  setStore(BOOK_KEYS.printPayments, list.filter(p => p.id !== id));
+}
+
 /** One record per student: recording again replaces the old one. */
 export function addBookPayment(input: Omit<BookPayment, 'id' | 'createdAt'>): BookPayment {
   const list = getBookPayments().filter(p => p.studentId !== input.studentId);

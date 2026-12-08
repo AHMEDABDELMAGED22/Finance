@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import * as db from '@/db/database';
 import { formatCurrency, formatDate, getToday } from '@/lib/utils';
 import Modal from '@/components/Modal';
-import { BookTrack, WalletType } from '@/db/types';
+import { BookPrintPayment, BookTrack, WalletType } from '@/db/types';
 
 /** Center label used for names he adds by hand on this page. */
 const EXTRA_CENTER = 'مضاف بالاسم';
@@ -49,6 +49,7 @@ export default function BookPage() {
 
   // A payment he made himself toward the printing
   const [showPay, setShowPay] = useState(false);
+  const [payTarget, setPayTarget] = useState<BookPrintPayment | null>(null);
   const [payAmount, setPayAmount] = useState('');
   const [payDate, setPayDate] = useState('');
   const [payMethod, setPayMethod] = useState<WalletType>('instapay');
@@ -76,6 +77,7 @@ export default function BookPage() {
 
   const rows = mounted ? db.getBookRows() : [];
   const sum = mounted ? db.getBookSummary() : null;
+  const printPayments = mounted ? db.getBookPrintPayments() : [];
 
   const groups: { title: string; rows: db.BookRow[] }[] = [];
   rows.forEach(r => {
@@ -130,16 +132,36 @@ export default function BookPage() {
   };
 
   const openPay = () => {
+    setPayTarget(null);
     setPayAmount('');
     setPayDate(getToday());
     setPayMethod('instapay');
     setShowPay(true);
   };
 
+  const openPayRow = (p: BookPrintPayment) => {
+    setPayTarget(p);
+    setPayAmount(String(p.amount));
+    setPayDate(p.date);
+    setPayMethod(p.method);
+    setShowPay(true);
+  };
+
   const savePay = () => {
     const amt = parseAmount(payAmount);
     if (amt <= 0) return;
-    db.addBookPrintPayment({ amount: amt, date: payDate || getToday(), method: payMethod });
+    if (payTarget) {
+      db.updateBookPrintPayment(payTarget.id, { amount: amt, date: payDate || getToday(), method: payMethod });
+    } else {
+      db.addBookPrintPayment({ amount: amt, date: payDate || getToday(), method: payMethod });
+    }
+    setShowPay(false);
+    refresh();
+  };
+
+  const removePay = () => {
+    if (!payTarget) return;
+    db.deleteBookPrintPayment(payTarget.id);
     setShowPay(false);
     refresh();
   };
@@ -336,6 +358,27 @@ export default function BookPage() {
           اتباع {arNum(soldCopies)} من {arNum(copies)} نسخة • فاضل {arNum(leftCopies)}
         </p>
         {perCopy == null && <p className="text-[11px] text-amber-600">اكتب تكلفة النسخة عشان الربح يتحسب.</p>}
+
+        {printPayments.length > 0 && (
+          <div className="space-y-1.5">
+            <p className="text-[11px] font-bold text-gray-500">دفعاتي على الطباعة</p>
+            {printPayments.map(p => {
+              const m = methodOf(p.method);
+              return (
+                <button
+                  key={p.id}
+                  onClick={() => openPayRow(p)}
+                  className="w-full bg-gray-50 border border-gray-100 rounded-lg px-3 py-2 flex items-center justify-between text-right"
+                >
+                  <span className="text-[11px] text-gray-500">
+                    {m.icon} {m.label} • {formatDate(p.date)}
+                  </span>
+                  <span className="text-sm font-extrabold text-red-600">-{formatCurrency(p.amount)}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {rows.length === 0 && (
@@ -400,7 +443,7 @@ export default function BookPage() {
       )}
 
       {/* دفعة طباعة من جيبه */}
-      <Modal isOpen={showPay} onClose={() => setShowPay(false)} title="دفعت من جيبي">
+      <Modal isOpen={showPay} onClose={() => setShowPay(false)} title={payTarget ? 'تعديل دفعة' : 'دفعت من جيبي'}>
         <div className="space-y-4">
           <label className="block">
             <span className="text-xs font-bold text-gray-600">المبلغ</span>
@@ -451,8 +494,14 @@ export default function BookPage() {
             disabled={parseAmount(payAmount) <= 0}
             className="w-full bg-emerald-600 text-white py-3 rounded-xl font-bold disabled:bg-gray-200 disabled:text-gray-400"
           >
-            تم ✓
+            {payTarget ? 'حفظ التعديل' : 'تم ✓'}
           </button>
+
+          {payTarget && (
+            <button onClick={removePay} className="w-full text-xs text-red-500 py-1">
+              تراجع — شيل الدفعة والمبلغ يرجع للوسيلة
+            </button>
+          )}
         </div>
       </Modal>
 
