@@ -12,6 +12,7 @@ export default function SurplusPage() {
 
   const calc = useMemo(() => {
     const inMonth = (date: string) => monthKeyOfDate(date) === monthKey;
+    const isCurrent = monthKey === currentMonthKey();
 
     const income = app.transactions
       .filter(t => t.type === 'income' && inMonth(t.date))
@@ -29,17 +30,27 @@ export default function SurplusPage() {
 
     const plans = app.obligations.filter(o => (o.installmentCount || 0) > 0 && (o.installmentAmount || 0) > 0);
     const activePlans = plans.filter(o => o.status === 'active');
-    const scheduled = activePlans.reduce((s, o) => s + (o.installmentAmount || 0), 0);
     const instalmentsLeft = activePlans.reduce((s, o) => s + Math.max(0, (o.installmentCount || 0) - (o.paidInstallments || 0)), 0);
-    const gam3eya = Math.max(scheduled, paidInstalments);
+
+    // الشهور اللي فاتت: بنحسب المدفوع فعلاً بس، لأن الخطة مفيهاش تاريخ بداية ونهاية
+    // فمينفعش نحمّل التزامات النهارده على شهر قديم.
+    // الشهر الحالي: بنحسب كمان القسط المستحق (أو المتأخر) اللي لسه متدفعش.
+    const dueNow = isCurrent
+      ? activePlans
+          .filter(o => monthKeyOfDate(o.dueDate || o.createdAt) <= monthKey)
+          .reduce((s, o) => s + (o.installmentAmount || 0), 0)
+      : 0;
+    const gam3eya = Math.max(paidInstalments, dueNow);
 
     const otherObligations = app.obligations.filter(o => o.status === 'active' && !((o.installmentCount || 0) > 0 && (o.installmentAmount || 0) > 0));
 
     return {
+      isCurrent,
       income,
       expenses,
       gam3eya,
       paidInstalments,
+      dueNow,
       instalmentsLeft,
       hasPlan: plans.length > 0,
       otherObligations,
@@ -47,15 +58,16 @@ export default function SurplusPage() {
     };
   }, [app.transactions, app.obligations, monthKey]);
 
-  const isCurrentMonth = monthKey === currentMonthKey();
-  const gam3eyaNote = !calc.hasPlan
-    ? 'مفيش أقساط جمعية مسجلة'
-    : [
-        calc.paidInstalments > 0
-          ? `دفعت ${formatCurrency(calc.paidInstalments)} الشهر ده`
-          : isCurrentMonth ? 'لسه متدفعش الشهر ده' : '',
-        calc.instalmentsLeft > 0 ? `باقي ${calc.instalmentsLeft} أقساط` : 'خلصت',
-      ].filter(Boolean).join(' • ');
+  const gam3eyaNote = (() => {
+    if (!calc.hasPlan) return 'مفيش أقساط جمعية مسجلة';
+    const left = calc.instalmentsLeft > 0 ? `باقي ${calc.instalmentsLeft} أقساط` : 'خلصت';
+    if (calc.paidInstalments > 0) {
+      return `دفعت ${formatCurrency(calc.paidInstalments)} ${calc.isCurrent ? 'الشهر ده' : 'في الشهر ده'} • ${left}`;
+    }
+    if (!calc.isCurrent) return `مفيش أقساط متسجلة في الشهر ده • ${left}`;
+    if (calc.dueNow > 0) return `مستحق الشهر ده ولسه متدفعش • ${left}`;
+    return `مفيش قسط مستحق الشهر ده • ${left}`;
+  })();
 
   return (
     <div className="px-4 pt-6 pb-24 space-y-4">
@@ -80,6 +92,12 @@ export default function SurplusPage() {
           </div>
         </div>
       </div>
+
+      {!calc.isCurrent && (
+        <p className="text-[11px] text-gray-500">
+          الشهور اللي فاتت بتحسب الأقساط اللي اتسجل دفعها فعلاً في الشهر ده، مش جدول الخطة.
+        </p>
+      )}
 
       {calc.otherObligations.length > 0 && (
         <p className="text-[11px] text-gray-500">
