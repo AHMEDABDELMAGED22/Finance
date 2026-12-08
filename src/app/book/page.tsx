@@ -92,6 +92,7 @@ export default function BookPage() {
   });
 
   const unpaid = rows.filter(r => !r.payment);
+  const paidByMe = printPayments.reduce((s, p) => s + p.amount, 0);
 
   // التكلفة والربح: عدد النسخ يبدأ بعدد طلبة المذكرة لو ما كتبش رقم بنفسه.
   const copies = printCopies ? parseInt(printCopies, 10) : sum?.total ?? 0;
@@ -339,8 +340,24 @@ export default function BookPage() {
             <span className="font-bold text-gray-800">{totalCost != null ? formatCurrency(totalCost) : '—'}</span>
           </div>
           <div className="flex items-center justify-between text-sm">
-            <span className="text-gray-600">المحصّل</span>
+            <span className="text-gray-600">المحصّل من الطلبة</span>
             <span className="font-bold text-emerald-700">{formatCurrency(collected)}</span>
+          </div>
+          <div className="flex items-center justify-between text-sm">
+            <span className="text-gray-600">اللي دفعته من جيبي</span>
+            <span className="font-bold text-red-600">
+              {paidByMe > 0 ? `-${formatCurrency(paidByMe)}` : formatCurrency(0)}
+            </span>
+          </div>
+          <div className="flex items-center justify-between text-sm">
+            <span className="text-gray-600">فاضل من التكلفة</span>
+            <span className="font-bold text-gray-800">
+              {totalCost == null
+                ? '—'
+                : totalCost - paidByMe > 0
+                  ? formatCurrency(totalCost - paidByMe)
+                  : 'خلصت ✓'}
+            </span>
           </div>
           <div className="flex items-center justify-between text-sm border-t border-gray-200 pt-1.5">
             <span className="font-bold text-gray-700">الربح</span>
