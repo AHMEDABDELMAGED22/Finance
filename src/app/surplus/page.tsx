@@ -47,11 +47,15 @@ export default function SurplusPage() {
     };
   }, [app.transactions, app.obligations, monthKey]);
 
+  const isCurrentMonth = monthKey === currentMonthKey();
   const gam3eyaNote = !calc.hasPlan
     ? 'مفيش أقساط جمعية مسجلة'
-    : calc.paidInstalments > 0
-      ? `دفعت ${formatCurrency(calc.paidInstalments)} الشهر ده${calc.instalmentsLeft > 0 ? ` • باقي ${calc.instalmentsLeft} أقساط` : ' • خلصت'}`
-      : `لسه متدفعش الشهر ده${calc.instalmentsLeft > 0 ? ` • باقي ${calc.instalmentsLeft} أقساط` : ''}`;
+    : [
+        calc.paidInstalments > 0
+          ? `دفعت ${formatCurrency(calc.paidInstalments)} الشهر ده`
+          : isCurrentMonth ? 'لسه متدفعش الشهر ده' : '',
+        calc.instalmentsLeft > 0 ? `باقي ${calc.instalmentsLeft} أقساط` : 'خلصت',
+      ].filter(Boolean).join(' • ');
 
   return (
     <div className="px-4 pt-6 pb-24 space-y-4">
