@@ -37,7 +37,7 @@ export default function TransactionsPage() {
       const k = monthKeyOfDate(t.date);
       if (!k) return;
       if (!map[k]) map[k] = { income: 0, expenses: 0 };
-      if (t.type === 'income') map[k].income += t.amount;
+      if (t.type === 'income' && t.countsAsIncome !== false) map[k].income += t.amount;
       if (t.type === 'expense') map[k].expenses += t.amount;
     });
     return Object.entries(map).sort((a, b) => (a[0] < b[0] ? 1 : -1));
@@ -45,7 +45,7 @@ export default function TransactionsPage() {
 
   const filtered = filter === 'all' ? monthTransactions : monthTransactions.filter(t => t.type === filter);
 
-  const income = monthTransactions.filter(t => t.type === 'income').reduce((s, t) => s + t.amount, 0);
+  const income = monthTransactions.filter(t => t.type === 'income' && t.countsAsIncome !== false).reduce((s, t) => s + t.amount, 0);
   const expenses = monthTransactions.filter(t => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
   const net = income - expenses;
 

@@ -66,6 +66,8 @@ export default function BookPage() {
   const [newTrack, setNewTrack] = useState<BookTrack>('arabic');
 
   useEffect(() => {
+    // One-time: transfers recorded before the book page touched wallets go into their wallets.
+    db.migrateOldBookTransfers();
     const s = db.getBookSettings();
     setArabicPrice(typeof s.arabicPrice === 'number' ? String(s.arabicPrice) : '');
     setLangsPrice(typeof s.langsPrice === 'number' ? String(s.langsPrice) : '');

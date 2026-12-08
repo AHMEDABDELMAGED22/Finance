@@ -684,7 +684,7 @@ export function getMonthlyIncome(year?: number, month?: number): number {
   const m = month ?? now.getMonth();
   return getTransactions()
     .filter(t => {
-      if (t.type !== 'income') return false;
+      if (t.type !== 'income' || t.countsAsIncome === false) return false;
       const d = new Date(t.date);
       return d.getFullYear() === y && d.getMonth() === m;
     })
@@ -1784,7 +1784,76 @@ export function deleteBookPayment(id: string): void {
   const list = getBookPayments();
   const target = list.find(p => p.id === id);
   if (target?.walletApplied && target.walletId) adjustWalletBalance(target.walletId, -target.amount);
+  const migrated = migratedTransactionOf(id);
+  if (migrated) deleteTransaction(migrated);
   setStore(BOOK_KEYS.payments, list.filter(p => p.id !== id));
+}
+
+// One-time move of the transfers recorded before the book page touched wallets.
+const BOOK_MIGRATION_KEY = 'mmm_book_old_transfers_v1';
+
+interface BookMigrationRecord {
+  at: string;
+  moved: { paymentId: string; transactionId: string }[];
+  skipped: string[];
+}
+
+function readBookMigration(): BookMigrationRecord | null {
+  if (typeof window === 'undefined') return null;
+  const raw = localStorage.getItem(BOOK_MIGRATION_KEY);
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw) as BookMigrationRecord;
+  } catch {
+    return null;
+  }
+}
+
+/** The transaction created for an old transfer, so removing that transfer also removes it. */
+export function migratedTransactionOf(paymentId: string): string | undefined {
+  return readBookMigration()?.moved.find(m => m.paymentId === paymentId)?.transactionId;
+}
+
+/**
+ * Transfers recorded before the book page touched wallets never reached one. This moves each of
+ * them into its wallet once, with a labelled row he can delete, and never runs again. The transfer
+ * records themselves are left exactly as they are, and income stays as it was.
+ */
+export function migrateOldBookTransfers(): { moved: number; skipped: number } {
+  if (typeof window === 'undefined') return { moved: 0, skipped: 0 };
+  if (localStorage.getItem(BOOK_MIGRATION_KEY)) return { moved: 0, skipped: 0 };
+  // Two tabs opening together: the second one waits instead of moving the money twice.
+  const lockKey = `${BOOK_MIGRATION_KEY}_lock`;
+  const lock = Number(localStorage.getItem(lockKey) || 0);
+  if (lock && Date.now() - lock < 60000) return { moved: 0, skipped: 0 };
+  localStorage.setItem(lockKey, String(Date.now()));
+
+  const old = getBookPayments().filter(p => !p.walletApplied && typeof p.amount === 'number' && p.amount > 0);
+  const moved: { paymentId: string; transactionId: string }[] = [];
+  const skipped: string[] = [];
+  old.forEach(p => {
+    if (!p.method) {
+      skipped.push(p.id);
+      return;
+    }
+    const walletId = walletIdForMethod(p.method);
+    const txn = addTransaction({
+      type: 'income',
+      amount: p.amount,
+      walletId,
+      category: 'المذكرة',
+      description: 'مذكرة — تحويل قديم (مش داخل في الدخل)',
+      date: p.date || toDateStr(new Date()),
+      countsAsIncome: false,
+    });
+    adjustWalletBalance(walletId, p.amount);
+    moved.push({ paymentId: p.id, transactionId: txn.id });
+  });
+
+  const record: BookMigrationRecord = { at: new Date().toISOString(), moved, skipped };
+  localStorage.setItem(BOOK_MIGRATION_KEY, JSON.stringify(record));
+  localStorage.removeItem(lockKey);
+  return { moved: moved.length, skipped: skipped.length };
 }
 
 export function getBookExtraStudents(): BookExtraStudent[] {
@@ -1805,6 +1874,8 @@ export function deleteBookExtraStudent(id: string): void {
     .filter(p => p.studentId === id)
     .forEach(p => {
       if (p.walletApplied && p.walletId) adjustWalletBalance(p.walletId, -p.amount);
+      const migrated = migratedTransactionOf(p.id);
+      if (migrated) deleteTransaction(migrated);
     });
   setStore(BOOK_KEYS.payments, getBookPayments().filter(p => p.studentId !== id));
 }

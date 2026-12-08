@@ -75,6 +75,8 @@ export interface Transaction {
   date: string;
   /** An income entry whose money already reached a wallet earlier (the book), so it must not move money again. */
   noWalletEffect?: boolean;
+  /** False on an incoming row that is only a money move (an old book transfer), so it stays out of income totals. */
+  countsAsIncome?: boolean;
   createdAt: string;
 }
 

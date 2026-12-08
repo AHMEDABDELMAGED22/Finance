@@ -24,7 +24,7 @@ export default function Dashboard() {
     const key = summaryMonth || currentMonthKey();
     app.transactions.forEach(t => {
       if (key !== 'all' && monthKeyOfDate(t.date) !== key) return;
-      if (t.type === 'income') income += t.amount;
+      if (t.type === 'income' && t.countsAsIncome !== false) income += t.amount;
       if (t.type === 'expense') expenses += t.amount;
     });
     return { income, expenses };
