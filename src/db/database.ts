@@ -469,7 +469,7 @@ export function updateTransaction(id: string, updates: Partial<Transaction>): Tr
   const old = txns[idx];
 
   // 1. Reverse old wallet effects
-  if (old.type === 'income') {
+  if (old.type === 'income' && !old.noWalletEffect) {
     adjustWalletBalance(old.walletId, -old.amount);
   } else if (old.type === 'expense') {
     adjustWalletBalance(old.walletId, old.amount);
@@ -484,7 +484,7 @@ export function updateTransaction(id: string, updates: Partial<Transaction>): Tr
   setStore(STORAGE_KEYS.transactions, txns);
 
   // 3. Apply new wallet effects
-  if (updated.type === 'income') {
+  if (updated.type === 'income' && !updated.noWalletEffect) {
     adjustWalletBalance(updated.walletId, updated.amount);
   } else if (updated.type === 'expense') {
     adjustWalletBalance(updated.walletId, -updated.amount);
@@ -502,7 +502,7 @@ export function deleteTransaction(id: string): void {
   if (!txn) return;
 
   // Reverse wallet effects
-  if (txn.type === 'income') {
+  if (txn.type === 'income' && !txn.noWalletEffect) {
     adjustWalletBalance(txn.walletId, -txn.amount);
   } else if (txn.type === 'expense') {
     adjustWalletBalance(txn.walletId, txn.amount);
@@ -1621,7 +1621,7 @@ export function getBookSettings(): BookSettings {
   return seeded;
 }
 
-export function updateBookSettings(updates: Partial<Pick<BookSettings, 'arabicPrice' | 'langsPrice' | 'printCopies' | 'costPerCopy' | 'shippingCost'>>): BookSettings {
+export function updateBookSettings(updates: Partial<Pick<BookSettings, 'arabicPrice' | 'langsPrice' | 'printCopies' | 'costPerCopy' | 'shippingCost' | 'profitTransactionId' | 'profitRecognizedAmount' | 'profitRecognizedDate'>>): BookSettings {
   const next: BookSettings = { ...getBookSettings(), ...updates, updatedAt: new Date().toISOString() };
   setStore(BOOK_KEYS.settings, [next]);
   return next;
@@ -1665,6 +1665,59 @@ export function addBookPrintPayment(input: { amount: number; date: string; metho
 /** What he has paid of the printing cost out of his own money so far. */
 export function getBookPrintTotal(): number {
   return getBookPrintPayments().reduce((sum, p) => sum + p.amount, 0);
+}
+
+/** The same numbers the cost card shows: copies, total cost, collected, his own payments, profit. */
+export function getBookCosts() {
+  const s = getBookSettings();
+  const sum = getBookSummary();
+  const copies = s.printCopies && s.printCopies > 0 ? s.printCopies : sum.total;
+  const perCopy = typeof s.costPerCopy === 'number' && s.costPerCopy > 0 ? s.costPerCopy : null;
+  const shipping = typeof s.shippingCost === 'number' ? s.shippingCost : 0;
+  const totalCost = perCopy != null ? copies * perCopy + shipping : null;
+  const collected = sum.amount;
+  const paidByMe = getBookPrintTotal();
+  return {
+    copies,
+    perCopy,
+    shipping,
+    totalCost,
+    collected,
+    paidByMe,
+    profit: totalCost != null ? collected - totalCost : null,
+  };
+}
+
+/** True while the book profit has not been turned into income yet. */
+export function isBookProfitPending(): boolean {
+  const s = getBookSettings();
+  if (!s.profitTransactionId) return true;
+  return !getTransactions().some(t => t.id === s.profitTransactionId);
+}
+
+/**
+ * Turns the book profit into one income entry, once. The money is already sitting in the
+ * wallets from the transfers, so this entry records the income without moving any wallet.
+ */
+export function recognizeBookProfit(): Transaction | null {
+  if (!isBookProfitPending()) return null;
+  const costs = getBookCosts();
+  if (costs.profit == null || costs.profit <= 0) return null;
+  const txn = addTransaction({
+    type: 'income',
+    amount: costs.profit,
+    walletId: '',
+    category: 'المذكرة',
+    description: 'ربح المذكرة',
+    date: toDateStr(new Date()),
+    noWalletEffect: true,
+  });
+  updateBookSettings({
+    profitTransactionId: txn.id,
+    profitRecognizedAmount: costs.profit,
+    profitRecognizedDate: txn.date,
+  });
+  return txn;
 }
 
 /** Editing a payment moves the money with it: another wallet refunds the old one and charges the new. */

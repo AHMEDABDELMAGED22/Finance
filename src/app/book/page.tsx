@@ -78,6 +78,8 @@ export default function BookPage() {
   const rows = mounted ? db.getBookRows() : [];
   const sum = mounted ? db.getBookSummary() : null;
   const printPayments = mounted ? db.getBookPrintPayments() : [];
+  const bookSettings = mounted ? db.getBookSettings() : { id: 'book_settings' };
+  const profitPending = mounted ? db.isBookProfitPending() : true;
 
   const groups: { title: string; rows: db.BookRow[] }[] = [];
   rows.forEach(r => {
@@ -164,6 +166,11 @@ export default function BookPage() {
     if (!payTarget) return;
     db.deleteBookPrintPayment(payTarget.id);
     setShowPay(false);
+    refresh();
+  };
+
+  const convertProfit = () => {
+    db.recognizeBookProfit();
     refresh();
   };
 
@@ -287,7 +294,7 @@ export default function BookPage() {
               لغات: {arNum(sum.langsPaid)} من {arNum(sum.langsTotal)} • {formatCurrency(sum.langsAmount)}
             </span>
           </div>
-          <p className="text-[10px] text-gray-400 mt-2">الفلوس بتدخل رصيد المحفظة اللي حوّل عليها على طول، بس مش بتتحسب دخل.</p>
+          <p className="text-[10px] text-gray-400 mt-2">الفلوس بتدخل رصيد المحفظة اللي حوّل عليها على طول، بس مش بتتحسب دخل لحد ما تدوس «حوّل الربح لدخل».</p>
         </div>
       )}
 
@@ -370,6 +377,20 @@ export default function BookPage() {
             </span>
           </div>
         </div>
+
+        {profit != null && profit > 0 &&
+          (profitPending ? (
+            <button
+              onClick={convertProfit}
+              className="w-full bg-gray-900 text-white py-2.5 rounded-xl text-sm font-bold"
+            >
+              ⬆️ حوّل الربح لدخل ({formatCurrency(profit)})
+            </button>
+          ) : (
+            <p className="text-[11px] text-emerald-700 font-bold text-center">
+              الربح اتحوّل لدخل ✓ {formatCurrency(bookSettings.profitRecognizedAmount ?? profit)}
+            </p>
+          ))}
 
         <p className="text-[11px] text-gray-500">
           اتباع {arNum(soldCopies)} من {arNum(copies)} نسخة • فاضل {arNum(leftCopies)}

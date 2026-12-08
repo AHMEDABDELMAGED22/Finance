@@ -73,6 +73,8 @@ export interface Transaction {
   settlementId?: string;
   description?: string;
   date: string;
+  /** An income entry whose money already reached a wallet earlier (the book), so it must not move money again. */
+  noWalletEffect?: boolean;
   createdAt: string;
 }
 
@@ -221,6 +223,10 @@ export interface BookSettings {
   costPerCopy?: number;
   /** Shipping for the printed batch, one total number. */
   shippingCost?: number;
+  /** Set once he turned the book profit into income, so it only happens once. */
+  profitTransactionId?: string;
+  profitRecognizedAmount?: number;
+  profitRecognizedDate?: string;
   updatedAt?: string;
 }
 
