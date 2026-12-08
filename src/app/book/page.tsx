@@ -287,7 +287,7 @@ export default function BookPage() {
               لغات: {arNum(sum.langsPaid)} من {arNum(sum.langsTotal)} • {formatCurrency(sum.langsAmount)}
             </span>
           </div>
-          <p className="text-[10px] text-gray-400 mt-2">دفتر منفصل: مش بيدخل في الدخل ولا بيلمس المحافظ.</p>
+          <p className="text-[10px] text-gray-400 mt-2">الفلوس بتدخل رصيد المحفظة اللي حوّل عليها على طول، بس مش بتتحسب دخل.</p>
         </div>
       )}
 

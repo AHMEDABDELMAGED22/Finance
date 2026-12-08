@@ -241,8 +241,12 @@ export interface BookPayment {
   track: BookTrack;
   amount: number;
   date: string;
-  /** How the money reached him. Info on the row only: no wallet balance, no income. */
+  /** How the money reached him; the same money goes into that wallet. */
   method: WalletType;
+  /** The wallet the money went into. */
+  walletId?: string;
+  /** True once the money was added to the wallet, so removing the record takes it back out. */
+  walletApplied?: boolean;
   createdAt: string;
 }
 

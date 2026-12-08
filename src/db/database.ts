@@ -1700,10 +1700,14 @@ export function deleteBookPrintPayment(id: string): void {
   setStore(BOOK_KEYS.printPayments, list.filter(p => p.id !== id));
 }
 
-/** One record per student: recording again replaces the old one. */
+/** One record per student: recording again replaces the old one, and its money follows it. */
 export function addBookPayment(input: Omit<BookPayment, 'id' | 'createdAt'>): BookPayment {
+  const previous = getBookPayments().find(p => p.studentId === input.studentId);
+  if (previous?.walletApplied && previous.walletId) adjustWalletBalance(previous.walletId, -previous.amount);
   const list = getBookPayments().filter(p => p.studentId !== input.studentId);
-  const payment: BookPayment = { ...input, id: generateId(), createdAt: new Date().toISOString() };
+  const walletId = walletIdForMethod(input.method);
+  const payment: BookPayment = { ...input, id: generateId(), walletId, walletApplied: true, createdAt: new Date().toISOString() };
+  adjustWalletBalance(walletId, payment.amount);
   list.push(payment);
   setStore(BOOK_KEYS.payments, list);
   return payment;
@@ -1713,13 +1717,21 @@ export function updateBookPayment(id: string, updates: Partial<Pick<BookPayment,
   const list = getBookPayments();
   const idx = list.findIndex(p => p.id === id);
   if (idx === -1) return;
-  list[idx] = { ...list[idx], ...updates };
+  const old = list[idx];
+  const next = { ...old, ...updates };
+  const walletId = walletIdForMethod(next.method);
+  if (old.walletApplied && old.walletId) adjustWalletBalance(old.walletId, -old.amount);
+  adjustWalletBalance(walletId, next.amount);
+  list[idx] = { ...next, walletId, walletApplied: true };
   setStore(BOOK_KEYS.payments, list);
 }
 
-/** Unticking a student drops his record, so it can be recorded again cleanly. */
+/** Unticking a student drops his record and takes its money back out of the wallet. */
 export function deleteBookPayment(id: string): void {
-  setStore(BOOK_KEYS.payments, getBookPayments().filter(p => p.id !== id));
+  const list = getBookPayments();
+  const target = list.find(p => p.id === id);
+  if (target?.walletApplied && target.walletId) adjustWalletBalance(target.walletId, -target.amount);
+  setStore(BOOK_KEYS.payments, list.filter(p => p.id !== id));
 }
 
 export function getBookExtraStudents(): BookExtraStudent[] {
@@ -1736,6 +1748,11 @@ export function addBookExtraStudent(name: string, track: BookTrack): BookExtraSt
 
 export function deleteBookExtraStudent(id: string): void {
   setStore(BOOK_KEYS.extras, getBookExtraStudents().filter(s => s.id !== id));
+  getBookPayments()
+    .filter(p => p.studentId === id)
+    .forEach(p => {
+      if (p.walletApplied && p.walletId) adjustWalletBalance(p.walletId, -p.amount);
+    });
   setStore(BOOK_KEYS.payments, getBookPayments().filter(p => p.studentId !== id));
 }
 
