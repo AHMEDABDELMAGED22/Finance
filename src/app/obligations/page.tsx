@@ -5,6 +5,7 @@ import { useApp } from '@/contexts/AppContext';
 import { formatCurrency, formatDate, getToday, getDaysUntil, toDateStr } from '@/lib/utils';
 import Link from 'next/link';
 import Modal from '@/components/Modal';
+import * as db from '@/db/database';
 
 export default function ObligationsPage() {
   const app = useApp();
@@ -437,7 +438,7 @@ function PayInstallmentModal({ obligationId, onClose }: { obligationId: string; 
     const amt = parseFloat(amount);
     if (!amt || amt <= 0) return;
     const newPaid = paidInst + 1;
-    app.addExpense(amt, 'أخرى', walletId, date, `قسط ${newPaid} من ${totalInst} — ${ob.nameAr}`);
+    app.addExpense(amt, 'أخرى', walletId, date, db.installmentDescription(newPaid, totalInst, ob.nameAr));
     const nextDue = new Date(ob.dueDate);
     nextDue.setMonth(nextDue.getMonth() + 1);
     app.updateObligation(ob.id, {

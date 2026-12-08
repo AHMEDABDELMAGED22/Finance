@@ -420,6 +420,18 @@ export function addTransaction(txn: Omit<Transaction, 'id' | 'createdAt'>): Tran
   return newTxn;
 }
 
+/**
+ * The expense that «دفع قسط» books for an instalment: «قسط 3 من 8 — الجمعية».
+ * Writing and reading it go through these two helpers so the format stays in one place.
+ */
+export function installmentDescription(paid: number, total: number, name: string): string {
+  return `قسط ${paid} من ${total} — ${name}`;
+}
+
+export function isInstallmentPayment(txn: Transaction): boolean {
+  return txn.type === 'expense' && /^قسط\s+\d+\s+من\s+\d+\s+—/.test(txn.description || '');
+}
+
 export function addExpense(amount: number, category: string, walletId: string, date: string, description?: string, incomeSourceId?: string): Transaction {
   adjustWalletBalance(walletId, -amount);
   return addTransaction({

@@ -152,6 +152,14 @@ export default function Dashboard() {
         </div>
       </div>
 
+      <Link href="/surplus" className="flex items-center justify-between bg-white rounded-xl p-4 shadow-sm border border-gray-100 active:scale-[0.99]">
+        <div>
+          <p className="text-sm font-bold text-gray-800">📊 الفائض</p>
+          <p className="text-[11px] text-gray-500">الدخل ناقص المصاريف وأقساط الجمعية</p>
+        </div>
+        <span className="text-gray-400">‹</span>
+      </Link>
+
       {/* Outstanding & Reserved & Center Owed */}
       <div className={`grid ${app.totalOwedToCenters > 0 ? 'grid-cols-3' : 'grid-cols-2'} gap-2`}>
         {app.outstandingPayments > 0 && (
