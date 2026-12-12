@@ -6,6 +6,12 @@ import BottomNav from "@/components/BottomNav";
 export const metadata: Metadata = {
   title: "فلوسي - إدارة المصاريف",
   description: "تطبيق إدارة الدخل والمصاريف الشخصية",
+  applicationName: "فلوسي",
+  appleWebApp: {
+    capable: true,
+    title: "فلوسي",
+    statusBarStyle: "default",
+  },
 };
 
 export const viewport: Viewport = {
@@ -13,6 +19,7 @@ export const viewport: Viewport = {
   initialScale: 1,
   maximumScale: 1,
   userScalable: false,
+  themeColor: "#059669",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
