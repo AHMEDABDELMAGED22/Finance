@@ -15,7 +15,7 @@ export default function SurplusPage() {
     const isCurrent = monthKey === currentMonthKey();
 
     const income = app.transactions
-      .filter(t => t.type === 'income' && inMonth(t.date))
+      .filter(t => t.type === 'income' && t.countsAsIncome !== false && inMonth(t.date))
       .reduce((s, t) => s + t.amount, 0);
 
     const paidInstalments = app.transactions
