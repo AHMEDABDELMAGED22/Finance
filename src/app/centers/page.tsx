@@ -6,6 +6,7 @@ import * as db from '@/db/database';
 import { formatCurrency } from '@/lib/utils';
 import CenterSessionMeter from '@/components/CenterSessionMeter';
 import { IncomeSource, CenterCycleStats } from '@/db/types';
+import { downloadStudentsCsv } from '@/lib/export-students';
 
 const CENTER_IDS = ['src_farouk', 'src_manara', 'src_roya', 'src_4geeks'];
 
@@ -81,9 +82,18 @@ export default function CentersPage() {
 
   return (
     <div className="px-4 pt-6 pb-24 space-y-4">
-      <div>
-        <h1 className="text-xl font-bold text-gray-800">🏫 السناتر</h1>
-        <p className="text-sm text-gray-500">إدارة الطلبة ودورات الحصص (8 حصص/دورة)</p>
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-bold text-gray-800">🏫 السناتر</h1>
+          <p className="text-sm text-gray-500">إدارة الطلبة ودورات الحصص (8 حصص/دورة)</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => downloadStudentsCsv()}
+          className="mt-1 shrink-0 text-[11px] font-bold text-gray-500 bg-white border border-gray-200 rounded-lg px-2.5 py-1.5 active:bg-gray-50"
+        >
+          تصدير الطلبة
+        </button>
       </div>
 
       {/* Alert banner if any center passed 8 sessions */}
