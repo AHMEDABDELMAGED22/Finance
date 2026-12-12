@@ -43,8 +43,8 @@ export default function OwedPage() {
         </div>
         <div className="border-t border-white/10 mt-3 pt-3 flex items-center justify-between">
           <div>
-            <p className="text-sm font-bold">الصافي</p>
-            <p className="text-[10px] text-gray-400">ليا − عليّا − ماسكها</p>
+            <p className="text-sm font-bold">الصافي من القوايم دي</p>
+            <p className="text-[10px] text-gray-400">ليا − عليّا − ماسكها — مش كاش في إيدك</p>
           </div>
           <p className={`text-2xl font-extrabold ${net >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>{formatCurrency(net)}</p>
         </div>
