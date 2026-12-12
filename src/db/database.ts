@@ -23,6 +23,8 @@ const STORAGE_KEYS = {
 
 /** Expenses from the book page land under this category, apart from every other expense. */
 const BOOK_EXPENSE_CATEGORY = 'طباعة المذكرة';
+/** Paying back a person from «عليّا لناس» books an expense under this category. */
+const DEBT_EXPENSE_CATEGORY = 'سداد دين';
 
 function generateId(): string {
   return Date.now().toString(36) + Math.random().toString(36).substr(2, 9);
@@ -485,9 +487,10 @@ export function updateTransaction(id: string, updates: Partial<Transaction>): Tr
     adjustWalletBalance(old.walletId, -old.amount);
   } else if (old.type === 'expense') {
     adjustWalletBalance(old.walletId, old.amount);
-  } else if (old.type === 'transfer' && old.targetWalletId) {
+  } else if (old.type === 'transfer') {
+    // A transfer to nobody is money that left the wallets (returning an amanah): only the source moves.
     adjustWalletBalance(old.walletId, old.amount);
-    adjustWalletBalance(old.targetWalletId, -old.amount);
+    if (old.targetWalletId) adjustWalletBalance(old.targetWalletId, -old.amount);
   }
 
   // 2. Apply updates
@@ -500,9 +503,9 @@ export function updateTransaction(id: string, updates: Partial<Transaction>): Tr
     adjustWalletBalance(updated.walletId, updated.amount);
   } else if (updated.type === 'expense') {
     adjustWalletBalance(updated.walletId, -updated.amount);
-  } else if (updated.type === 'transfer' && updated.targetWalletId) {
+  } else if (updated.type === 'transfer') {
     adjustWalletBalance(updated.walletId, -updated.amount);
-    adjustWalletBalance(updated.targetWalletId, updated.amount);
+    if (updated.targetWalletId) adjustWalletBalance(updated.targetWalletId, updated.amount);
   }
 
   return updated;
@@ -518,9 +521,9 @@ export function deleteTransaction(id: string): void {
     adjustWalletBalance(txn.walletId, -txn.amount);
   } else if (txn.type === 'expense') {
     adjustWalletBalance(txn.walletId, txn.amount);
-  } else if (txn.type === 'transfer' && txn.targetWalletId) {
+  } else if (txn.type === 'transfer') {
     adjustWalletBalance(txn.walletId, txn.amount);
-    adjustWalletBalance(txn.targetWalletId, -txn.amount);
+    if (txn.targetWalletId) adjustWalletBalance(txn.targetWalletId, -txn.amount);
   }
 
   setStore(STORAGE_KEYS.transactions, txns.filter(t => t.id !== id));
@@ -538,6 +541,10 @@ export function getExpenseCategories(): ExpenseCategory[] {
   // A category added after his data existed still shows up, once.
   if (!cats.some(c => c.nameAr === BOOK_EXPENSE_CATEGORY)) {
     cats.push({ id: 'cat_book_print', name: 'Book Printing', nameAr: BOOK_EXPENSE_CATEGORY, icon: '📕', isDefault: true, createdAt: new Date().toISOString() });
+    setStore(STORAGE_KEYS.expenseCategories, cats);
+  }
+  if (!cats.some(c => c.nameAr === DEBT_EXPENSE_CATEGORY)) {
+    cats.push({ id: 'cat_debt_repay', name: 'Debt Repayment', nameAr: DEBT_EXPENSE_CATEGORY, icon: '🤝', isDefault: true, createdAt: new Date().toISOString() });
     setStore(STORAGE_KEYS.expenseCategories, cats);
   }
   return cats;
@@ -1284,6 +1291,8 @@ export function exportAllData(): string {
     holdings: getHoldings(),
     groupCollections: getGroupCollections(),
     owedLedger: getOwedLedger(),
+    debtsLedger: getDebtsLedger(),
+    heldLedger: getHeldLedger(),
     collectedCycles: getStore<{ centerId: string; cycleNumber: number }>(CENTER_KEYS.cycleCollected),
     bookSettings: [getBookSettings()],
     bookPayments: getBookPayments(),
@@ -1314,6 +1323,8 @@ export function importAllData(jsonString: string): boolean {
     if (data.holdings) setStore(STORAGE_KEYS.holdings, data.holdings);
     if (data.groupCollections) setStore(CENTER_KEYS.groupCollections, data.groupCollections);
     if (data.owedLedger) setStore(OWED_KEY, data.owedLedger);
+    if (data.debtsLedger) setStore(DEBTS_KEY, data.debtsLedger);
+    if (data.heldLedger) setStore(HELD_KEY, data.heldLedger);
     if (data.collectedCycles) setStore(CENTER_KEYS.cycleCollected, data.collectedCycles);
     if (data.bookSettings) setStore(BOOK_KEYS.settings, data.bookSettings);
     if (data.bookPayments) setStore(BOOK_KEYS.payments, data.bookPayments);
@@ -1590,6 +1601,163 @@ export function deleteOwedEntry(personId: string, entryId: string): void {
 }
 export function deleteOwedPerson(personId: string): void {
   setStore(OWED_KEY, getOwedLedger().filter(x => x.id !== personId));
+}
+
+// ==================== «عليّا لناس»: what he owes people ====================
+// A debt is added with no wallet effect. Paying part of it books a real expense on the
+// wallet he paid from, so it lands in the month's expenses like any other spend.
+const DEBTS_KEY = 'mmm_debts_i_owe';
+
+export interface DebtEntry {
+  id: string;
+  /** 'increase' adds a debt, 'pay' is a partial or full repayment. */
+  kind: 'increase' | 'pay';
+  amount: number;
+  date: string;
+  note?: string;
+  /** The wallet the repayment came out of. */
+  walletId?: string;
+  /** The expense transaction behind a repayment, so removing it moves the money back. */
+  transactionId?: string;
+}
+export interface DebtPerson { id: string; name: string; entries: DebtEntry[]; createdAt: string; }
+
+export function getDebtsLedger(): DebtPerson[] {
+  return getStore<DebtPerson>(DEBTS_KEY);
+}
+/** What is still owed to this person: debts minus what was paid back. */
+export function debtBalance(p: DebtPerson): number {
+  return p.entries.reduce((s, e) => s + (e.kind === 'increase' ? e.amount : -e.amount), 0);
+}
+export function addDebtPerson(name: string, openingAmount: number, date: string): DebtPerson {
+  const list = getDebtsLedger();
+  const person: DebtPerson = {
+    id: generateId(), name, createdAt: new Date().toISOString(),
+    entries: openingAmount > 0 ? [{ id: generateId(), kind: 'increase', amount: openingAmount, date, note: 'رصيد افتتاحي' }] : [],
+  };
+  list.push(person);
+  setStore(DEBTS_KEY, list);
+  return person;
+}
+export function addDebtEntry(personId: string, kind: 'increase' | 'pay', amount: number, date: string, note?: string, walletId?: string): void {
+  const list = getDebtsLedger();
+  const p = list.find(x => x.id === personId);
+  if (!p || !(amount > 0)) return;
+  let transactionId: string | undefined;
+  if (kind === 'pay' && walletId && getWallets().some(w => w.id === walletId)) {
+    const txn = addExpense(amount, DEBT_EXPENSE_CATEGORY, walletId, date, `سداد دين — ${p.name}`);
+    transactionId = txn.id;
+  }
+  p.entries.push({ id: generateId(), kind, amount, date, note: note || undefined, walletId: walletId || undefined, transactionId });
+  setStore(DEBTS_KEY, list);
+}
+export function deleteDebtEntry(personId: string, entryId: string): void {
+  const list = getDebtsLedger();
+  const p = list.find(x => x.id === personId);
+  if (!p) return;
+  const e = p.entries.find(x => x.id === entryId);
+  if (!e) return;
+  // Removing a repayment also removes its expense, which puts the money back in the wallet.
+  if (e.transactionId) deleteTransaction(e.transactionId);
+  else if (e.walletId && getWallets().some(w => w.id === e.walletId)) {
+    adjustWalletBalance(e.walletId, e.kind === 'pay' ? e.amount : -e.amount);
+  }
+  p.entries = p.entries.filter(x => x.id !== entryId);
+  setStore(DEBTS_KEY, list);
+}
+export function deleteDebtPerson(personId: string): void {
+  const list = getDebtsLedger();
+  const p = list.find(x => x.id === personId);
+  if (!p) return;
+  // The person's repayments took real money out of the wallets, so they go with them.
+  p.entries.forEach(e => {
+    if (e.transactionId) deleteTransaction(e.transactionId);
+    else if (e.walletId && getWallets().some(w => w.id === e.walletId)) adjustWalletBalance(e.walletId, e.kind === 'pay' ? e.amount : -e.amount);
+  });
+  setStore(DEBTS_KEY, list.filter(x => x.id !== personId));
+}
+
+// ==================== «ماسكها لناس»: money he is holding for someone ====================
+// An amanah, not a debt. Receiving it puts the money in a wallet but is not income;
+// giving it back takes it out and is booked as a transfer, so it never shows as an expense.
+const HELD_KEY = 'mmm_held_for_others';
+
+export interface HeldEntry {
+  id: string;
+  /** 'receive' is money that reached him to hold, 'return' is giving it back. */
+  kind: 'receive' | 'return';
+  amount: number;
+  date: string;
+  note?: string;
+  /** The wallet the money moved through. */
+  walletId?: string;
+  /** The transfer transaction behind a return, so removing it moves the money back. */
+  transactionId?: string;
+}
+export interface HeldPerson { id: string; name: string; entries: HeldEntry[]; createdAt: string; }
+
+export function getHeldLedger(): HeldPerson[] {
+  return getStore<HeldPerson>(HELD_KEY);
+}
+/** How much of their money he is still holding. */
+export function heldBalance(p: HeldPerson): number {
+  return p.entries.reduce((s, e) => s + (e.kind === 'receive' ? e.amount : -e.amount), 0);
+}
+export function addHeldPerson(name: string, openingAmount: number, date: string): HeldPerson {
+  const list = getHeldLedger();
+  const person: HeldPerson = {
+    id: generateId(), name, createdAt: new Date().toISOString(),
+    entries: openingAmount > 0 ? [{ id: generateId(), kind: 'receive', amount: openingAmount, date, note: 'رصيد افتتاحي' }] : [],
+  };
+  list.push(person);
+  setStore(HELD_KEY, list);
+  return person;
+}
+export function addHeldEntry(personId: string, kind: 'receive' | 'return', amount: number, date: string, note?: string, walletId?: string): void {
+  const list = getHeldLedger();
+  const p = list.find(x => x.id === personId);
+  if (!p || !(amount > 0)) return;
+  const hasWallet = !!walletId && getWallets().some(w => w.id === walletId);
+  let transactionId: string | undefined;
+  if (hasWallet && walletId) {
+    if (kind === 'receive') {
+      // His wallet now holds money that is not his. No income row.
+      adjustWalletBalance(walletId, amount);
+    } else {
+      // Giving it back: the money leaves the wallet as a transfer, never an expense.
+      adjustWalletBalance(walletId, -amount);
+      const txn = addTransaction({
+        type: 'transfer', amount, walletId, date,
+        description: `إرجاع أمانة — ${p.name}`,
+      });
+      transactionId = txn.id;
+    }
+  }
+  p.entries.push({ id: generateId(), kind, amount, date, note: note || undefined, walletId: walletId || undefined, transactionId });
+  setStore(HELD_KEY, list);
+}
+export function deleteHeldEntry(personId: string, entryId: string): void {
+  const list = getHeldLedger();
+  const p = list.find(x => x.id === personId);
+  if (!p) return;
+  const e = p.entries.find(x => x.id === entryId);
+  if (!e) return;
+  if (e.transactionId) deleteTransaction(e.transactionId);
+  else if (e.walletId && getWallets().some(w => w.id === e.walletId)) {
+    adjustWalletBalance(e.walletId, e.kind === 'receive' ? -e.amount : e.amount);
+  }
+  p.entries = p.entries.filter(x => x.id !== entryId);
+  setStore(HELD_KEY, list);
+}
+export function deleteHeldPerson(personId: string): void {
+  const list = getHeldLedger();
+  const p = list.find(x => x.id === personId);
+  if (!p) return;
+  p.entries.forEach(e => {
+    if (e.transactionId) deleteTransaction(e.transactionId);
+    else if (e.walletId && getWallets().some(w => w.id === e.walletId)) adjustWalletBalance(e.walletId, e.kind === 'receive' ? -e.amount : e.amount);
+  });
+  setStore(HELD_KEY, list.filter(x => x.id !== personId));
 }
 
 // ==================== المذكرة: who transferred the review-book price ====================

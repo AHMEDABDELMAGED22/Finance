@@ -52,8 +52,8 @@ export default function ObligationsPage() {
       <Link href="/owed"
         className="flex items-center justify-between bg-amber-50 rounded-xl p-4 border border-amber-200 active:scale-[0.99]">
         <div>
-          <p className="text-sm font-bold text-amber-800">💼 فلوس ليا عند ناس</p>
-          <p className="text-[11px] text-amber-700 mt-0.5">دفتر منفصل: مش بيدخل في الدخل ولا الالتزامات</p>
+          <p className="text-sm font-bold text-amber-800">💼 الفلوس مع الناس</p>
+          <p className="text-[11px] text-amber-700 mt-0.5">ليا عند ناس • عليّا لناس • ماسكها لناس — دفاتر منفصلة، مش بتدخل في الدخل</p>
         </div>
         <span className="text-amber-500">‹</span>
       </Link>
