@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { AppProvider } from "@/contexts/AppContext";
 import BottomNav from "@/components/BottomNav";
+import ServiceWorkerRegistrar from "@/components/ServiceWorkerRegistrar";
 
 export const metadata: Metadata = {
   title: "فلوسي - إدارة المصاريف",
@@ -32,6 +33,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         />
       </head>
       <body className="min-h-screen bg-gray-50 text-gray-900 antialiased" style={{ fontFamily: "'IBM Plex Sans Arabic', sans-serif" }}>
+        <ServiceWorkerRegistrar />
         <AppProvider>
           <main className="max-w-lg mx-auto min-h-screen pb-20">
             {children}
