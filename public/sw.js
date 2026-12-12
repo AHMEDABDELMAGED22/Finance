@@ -19,6 +19,11 @@ const ROUTES = [
   '/surplus',
   '/owed',
   '/settings',
+  // صفحات السناتر الأربعة (المعرّفات ثابتة في التطبيق).
+  '/centers/src_farouk',
+  '/centers/src_manara',
+  '/centers/src_roya',
+  '/centers/src_4geeks',
 ];
 
 const STATIC_FILES = [
@@ -178,7 +183,14 @@ async function handleNavigation(request) {
   }
   const hit = (await cache.match(key)) || (await cache.match(url.pathname));
   if (hit) return hit;
-  // صفحة مش متخزنة: نرجّعه للرئيسية لو محفوظة، وإلا رسالة بسيطة.
+  // صفحة مش متخزنة: أقرب صفحة أب متخزنة (مثلاً /centers لو الصفحة اللي تحتها مش موجودة).
+  const segments = url.pathname.split('/').filter(Boolean);
+  for (let i = segments.length - 1; i > 0; i--) {
+    const parent = '/' + segments.slice(0, i).join('/');
+    const parentHit = await cache.match(parent);
+    if (parentHit) return parentHit;
+  }
+  // وإلا الرئيسية، وإلا رسالة بسيطة.
   const home = await cache.match('/');
   if (home) return home;
   return new Response(OFFLINE_HTML, {
