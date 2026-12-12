@@ -35,6 +35,56 @@ function methodOf(id?: WalletType) {
   return METHODS.find(m => m.id === id) ?? METHODS[0];
 }
 
+/** One track's row in the cost card: copies printed, cost per copy, and what that track costs. */
+function TrackCostRow({
+  label,
+  copies,
+  perCopy,
+  subtotal,
+  copiesPlaceholder,
+  onCopies,
+  onPerCopy,
+}: {
+  label: string;
+  copies: string;
+  perCopy: string;
+  subtotal: number;
+  copiesPlaceholder: string;
+  onCopies: (raw: string) => void;
+  onPerCopy: (raw: string) => void;
+}) {
+  return (
+    <div className="bg-gray-50 rounded-xl p-2.5">
+      <div className="flex items-center justify-between mb-1.5">
+        <span className="text-[11px] font-bold text-gray-700">{label}</span>
+        <span className="text-[11px] font-bold text-gray-500">{formatCurrency(subtotal)}</span>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        <label className="block">
+          <span className="text-[10px] font-bold text-gray-500">نسخ مطبوعة</span>
+          <input
+            inputMode="numeric"
+            value={copies}
+            onChange={e => onCopies(e.target.value)}
+            placeholder={copiesPlaceholder}
+            className="mt-1 w-full bg-white border border-gray-200 rounded-lg px-2 py-2 text-sm font-extrabold text-gray-800 text-center"
+          />
+        </label>
+        <label className="block">
+          <span className="text-[10px] font-bold text-gray-500">تكلفة النسخة</span>
+          <input
+            inputMode="numeric"
+            value={perCopy}
+            onChange={e => onPerCopy(e.target.value)}
+            placeholder="٠"
+            className="mt-1 w-full bg-white border border-gray-200 rounded-lg px-2 py-2 text-sm font-extrabold text-gray-800 text-center"
+          />
+        </label>
+      </div>
+    </div>
+  );
+}
+
 export default function BookPage() {
   const [mounted, setMounted] = useState(false);
   const [tick, setTick] = useState(0);
@@ -43,8 +93,10 @@ export default function BookPage() {
 
   const [arabicPrice, setArabicPrice] = useState('');
   const [langsPrice, setLangsPrice] = useState('');
-  const [printCopies, setPrintCopies] = useState('');
-  const [costPerCopy, setCostPerCopy] = useState('');
+  const [arabicCopies, setArabicCopies] = useState('');
+  const [langsCopies, setLangsCopies] = useState('');
+  const [arabicPerCopy, setArabicPerCopy] = useState('');
+  const [langsPerCopy, setLangsPerCopy] = useState('');
   const [shipping, setShipping] = useState('');
   const [coverDesign, setCoverDesign] = useState('');
 
@@ -72,8 +124,10 @@ export default function BookPage() {
     const s = db.getBookSettings();
     setArabicPrice(typeof s.arabicPrice === 'number' ? String(s.arabicPrice) : '');
     setLangsPrice(typeof s.langsPrice === 'number' ? String(s.langsPrice) : '');
-    setPrintCopies(typeof s.printCopies === 'number' ? String(s.printCopies) : '');
-    setCostPerCopy(typeof s.costPerCopy === 'number' ? String(s.costPerCopy) : '');
+    setArabicCopies(typeof s.arabicCopies === 'number' ? String(s.arabicCopies) : '');
+    setLangsCopies(typeof s.langsCopies === 'number' ? String(s.langsCopies) : '');
+    setArabicPerCopy(typeof s.arabicCostPerCopy === 'number' ? String(s.arabicCostPerCopy) : '');
+    setLangsPerCopy(typeof s.langsCostPerCopy === 'number' ? String(s.langsCostPerCopy) : '');
     setShipping(typeof s.shippingCost === 'number' ? String(s.shippingCost) : '');
     setCoverDesign(typeof s.coverDesignCost === 'number' ? String(s.coverDesignCost) : '');
     setMounted(true);
@@ -100,16 +154,12 @@ export default function BookPage() {
   const unpaid = rows.filter(r => !r.payment);
   const paidByMe = printPayments.reduce((s, p) => s + p.amount, 0);
 
-  // التكلفة والربح: عدد النسخ يبدأ بعدد طلبة المذكرة لو ما كتبش رقم بنفسه.
-  const copies = printCopies ? parseInt(printCopies, 10) : sum?.total ?? 0;
-  const perCopy = costPerCopy ? parseInt(costPerCopy, 10) : null;
-  const shippingValue = shipping ? parseInt(shipping, 10) : 0;
-  const coverDesignValue = coverDesign ? parseInt(coverDesign, 10) : 0;
-  const totalCost = perCopy != null ? copies * perCopy + shippingValue + coverDesignValue : null;
-  const collected = sum?.amount ?? 0;
-  const profit = totalCost != null ? collected - totalCost : null;
-  const soldCopies = sum?.paid ?? 0;
-  const leftCopies = Math.max(0, copies - soldCopies);
+  // التكلفة والربح: نفس حساب getBookCosts، عشان «حوّل الربح لدخل» ياخد نفس الرقم.
+  const costs = mounted ? db.getBookCosts() : null;
+  const collected = costs?.collected ?? 0;
+  const totalCost = costs?.totalCost ?? null;
+  const profit = costs?.profit ?? null;
+  const noCostYet = !!costs && costs.arabicPerCopy == null && costs.langsPerCopy == null;
 
   const savePrice = (track: BookTrack, raw: string) => {
     const digits = normalizeDigits(raw).replace(/[^\d]/g, '');
@@ -123,15 +173,30 @@ export default function BookPage() {
     refresh();
   };
 
-  const saveMoney = (field: 'printCopies' | 'costPerCopy' | 'shippingCost' | 'coverDesignCost', raw: string) => {
+  const saveCostField = (
+    field:
+      | 'arabicCopies'
+      | 'langsCopies'
+      | 'arabicCostPerCopy'
+      | 'langsCostPerCopy'
+      | 'shippingCost'
+      | 'coverDesignCost',
+    raw: string
+  ) => {
     const digits = normalizeDigits(raw).replace(/[^\d]/g, '');
     const value = digits ? parseInt(digits, 10) : undefined;
-    if (field === 'printCopies') {
-      setPrintCopies(digits);
-      db.updateBookSettings({ printCopies: value });
-    } else if (field === 'costPerCopy') {
-      setCostPerCopy(digits);
-      db.updateBookSettings({ costPerCopy: value });
+    if (field === 'arabicCopies') {
+      setArabicCopies(digits);
+      db.updateBookSettings({ arabicCopies: value });
+    } else if (field === 'langsCopies') {
+      setLangsCopies(digits);
+      db.updateBookSettings({ langsCopies: value });
+    } else if (field === 'arabicCostPerCopy') {
+      setArabicPerCopy(digits);
+      db.updateBookSettings({ arabicCostPerCopy: value });
+    } else if (field === 'langsCostPerCopy') {
+      setLangsPerCopy(digits);
+      db.updateBookSettings({ langsCostPerCopy: value });
     } else if (field === 'shippingCost') {
       setShipping(digits);
       db.updateBookSettings({ shippingCost: value });
@@ -309,47 +374,47 @@ export default function BookPage() {
       {/* التكلفة والربح */}
       <div className="bg-white rounded-xl p-4 border border-gray-100 shadow-sm space-y-3">
         <p className="text-sm font-bold text-gray-800">التكلفة والربح</p>
-        <div className="grid grid-cols-4 gap-2">
-          <label className="block">
-            <span className="text-[11px] font-bold text-gray-500">نسخ مطبوعة</span>
-            <input
-              inputMode="numeric"
-              value={printCopies}
-              onChange={e => saveMoney('printCopies', e.target.value)}
-              placeholder={arNum(sum?.total ?? 0)}
-              className="mt-1 w-full bg-gray-50 border border-gray-200 rounded-lg px-2 py-2 text-sm font-extrabold text-gray-800 text-center"
-            />
-          </label>
-          <label className="block">
-            <span className="text-[11px] font-bold text-gray-500">تكلفة النسخة</span>
-            <input
-              inputMode="numeric"
-              value={costPerCopy}
-              onChange={e => saveMoney('costPerCopy', e.target.value)}
-              placeholder="—"
-              className="mt-1 w-full bg-gray-50 border border-gray-200 rounded-lg px-2 py-2 text-sm font-extrabold text-gray-800 text-center"
-            />
-          </label>
-          <label className="block">
-            <span className="text-[11px] font-bold text-gray-500">الشحن</span>
-            <input
-              inputMode="numeric"
-              value={shipping}
-              onChange={e => saveMoney('shippingCost', e.target.value)}
-              placeholder="٠"
-              className="mt-1 w-full bg-gray-50 border border-gray-200 rounded-lg px-2 py-2 text-sm font-extrabold text-gray-800 text-center"
-            />
-          </label>
-          <label className="block">
-            <span className="text-[11px] font-bold text-gray-500">تصميم الغلاف</span>
-            <input
-              inputMode="numeric"
-              value={coverDesign}
-              onChange={e => saveMoney('coverDesignCost', e.target.value)}
-              placeholder="٠"
-              className="mt-1 w-full bg-gray-50 border border-gray-200 rounded-lg px-2 py-2 text-sm font-extrabold text-gray-800 text-center"
-            />
-          </label>
+        <div className="space-y-2">
+          <TrackCostRow
+            label="عربي"
+            copies={arabicCopies}
+            perCopy={arabicPerCopy}
+            subtotal={costs?.arabicCost ?? 0}
+            copiesPlaceholder={arNum(sum?.arabicTotal ?? 0)}
+            onCopies={v => saveCostField('arabicCopies', v)}
+            onPerCopy={v => saveCostField('arabicCostPerCopy', v)}
+          />
+          <TrackCostRow
+            label="لغات"
+            copies={langsCopies}
+            perCopy={langsPerCopy}
+            subtotal={costs?.langsCost ?? 0}
+            copiesPlaceholder={arNum(sum?.langsTotal ?? 0)}
+            onCopies={v => saveCostField('langsCopies', v)}
+            onPerCopy={v => saveCostField('langsCostPerCopy', v)}
+          />
+          <div className="grid grid-cols-2 gap-2">
+            <label className="block">
+              <span className="text-[11px] font-bold text-gray-500">الشحن</span>
+              <input
+                inputMode="numeric"
+                value={shipping}
+                onChange={e => saveCostField('shippingCost', e.target.value)}
+                placeholder="٠"
+                className="mt-1 w-full bg-gray-50 border border-gray-200 rounded-lg px-2 py-2 text-sm font-extrabold text-gray-800 text-center"
+              />
+            </label>
+            <label className="block">
+              <span className="text-[11px] font-bold text-gray-500">تصميم الغلاف</span>
+              <input
+                inputMode="numeric"
+                value={coverDesign}
+                onChange={e => saveCostField('coverDesignCost', e.target.value)}
+                placeholder="٠"
+                className="mt-1 w-full bg-gray-50 border border-gray-200 rounded-lg px-2 py-2 text-sm font-extrabold text-gray-800 text-center"
+              />
+            </label>
+          </div>
         </div>
 
         <button
@@ -411,9 +476,14 @@ export default function BookPage() {
           ))}
 
         <p className="text-[11px] text-gray-500">
-          اتباع {arNum(soldCopies)} من {arNum(copies)} نسخة • فاضل {arNum(leftCopies)}
+          عربي: اتباع {arNum(sum?.arabicPaid ?? 0)} من {arNum(costs?.arabicCopies ?? 0)} نسخة • فاضل{' '}
+          {arNum(Math.max(0, (costs?.arabicCopies ?? 0) - (sum?.arabicPaid ?? 0)))}
         </p>
-        {perCopy == null && <p className="text-[11px] text-amber-600">اكتب تكلفة النسخة عشان الربح يتحسب.</p>}
+        <p className="text-[11px] text-gray-500">
+          لغات: اتباع {arNum(sum?.langsPaid ?? 0)} من {arNum(costs?.langsCopies ?? 0)} نسخة • فاضل{' '}
+          {arNum(Math.max(0, (costs?.langsCopies ?? 0) - (sum?.langsPaid ?? 0)))}
+        </p>
+        {noCostYet && <p className="text-[11px] text-amber-600">اكتب تكلفة النسخة عشان الربح يتحسب.</p>}
 
         {printPayments.length > 0 && (
           <div className="space-y-1.5">

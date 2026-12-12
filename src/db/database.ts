@@ -1636,13 +1636,28 @@ export function getBookSettings(): BookSettings {
       changed = true;
     }
   }
+  // Old settings had one copies/cost pair for the whole book; it belongs to the Arabic track now,
+  // so no number he typed is lost.
+  if (typeof current.printCopies === 'number' || typeof current.costPerCopy === 'number') {
+    const oldCopies = current.printCopies;
+    const oldCost = current.costPerCopy;
+    const rest: BookSettings = { ...current };
+    delete rest.printCopies;
+    delete rest.costPerCopy;
+    current = {
+      ...rest,
+      arabicCopies: typeof rest.arabicCopies === 'number' ? rest.arabicCopies : oldCopies,
+      arabicCostPerCopy: typeof rest.arabicCostPerCopy === 'number' ? rest.arabicCostPerCopy : oldCost,
+    };
+    changed = true;
+  }
   if (!changed) return current;
   const seeded: BookSettings = { ...current, updatedAt: new Date().toISOString() };
   setStore(BOOK_KEYS.settings, [seeded]);
   return seeded;
 }
 
-export function updateBookSettings(updates: Partial<Pick<BookSettings, 'arabicPrice' | 'langsPrice' | 'printCopies' | 'costPerCopy' | 'shippingCost' | 'coverDesignCost' | 'profitTransactionId' | 'profitRecognizedAmount' | 'profitRecognizedDate'>>): BookSettings {
+export function updateBookSettings(updates: Partial<Pick<BookSettings, 'arabicPrice' | 'langsPrice' | 'arabicCopies' | 'langsCopies' | 'arabicCostPerCopy' | 'langsCostPerCopy' | 'shippingCost' | 'coverDesignCost' | 'profitTransactionId' | 'profitRecognizedAmount' | 'profitRecognizedDate'>>): BookSettings {
   const next: BookSettings = { ...getBookSettings(), ...updates, updatedAt: new Date().toISOString() };
   setStore(BOOK_KEYS.settings, [next]);
   return next;
@@ -1688,20 +1703,33 @@ export function getBookPrintTotal(): number {
   return getBookPrintPayments().reduce((sum, p) => sum + p.amount, 0);
 }
 
-/** The same numbers the cost card shows: copies, total cost, collected, his own payments, profit. */
+/**
+ * The same numbers the cost card shows: copies and cost per track, total cost, collected,
+ * his own payments, profit. An empty copies box falls back to that track's student count and an
+ * empty cost box counts as zero; the total stays unknown until he sets one cost per copy.
+ */
 export function getBookCosts() {
   const s = getBookSettings();
   const sum = getBookSummary();
-  const copies = s.printCopies && s.printCopies > 0 ? s.printCopies : sum.total;
-  const perCopy = typeof s.costPerCopy === 'number' && s.costPerCopy > 0 ? s.costPerCopy : null;
+  const arabicCopies = s.arabicCopies && s.arabicCopies > 0 ? s.arabicCopies : sum.arabicTotal;
+  const langsCopies = s.langsCopies && s.langsCopies > 0 ? s.langsCopies : sum.langsTotal;
+  const arabicPerCopy = typeof s.arabicCostPerCopy === 'number' && s.arabicCostPerCopy > 0 ? s.arabicCostPerCopy : null;
+  const langsPerCopy = typeof s.langsCostPerCopy === 'number' && s.langsCostPerCopy > 0 ? s.langsCostPerCopy : null;
+  const arabicCost = arabicPerCopy != null ? arabicCopies * arabicPerCopy : 0;
+  const langsCost = langsPerCopy != null ? langsCopies * langsPerCopy : 0;
   const shipping = typeof s.shippingCost === 'number' ? s.shippingCost : 0;
   const coverDesign = typeof s.coverDesignCost === 'number' ? s.coverDesignCost : 0;
-  const totalCost = perCopy != null ? copies * perCopy + shipping + coverDesign : null;
+  const totalCost = arabicPerCopy != null || langsPerCopy != null ? arabicCost + langsCost + shipping + coverDesign : null;
   const collected = sum.amount;
   const paidByMe = getBookPrintTotal();
   return {
-    copies,
-    perCopy,
+    copies: arabicCopies + langsCopies,
+    arabicCopies,
+    langsCopies,
+    arabicPerCopy,
+    langsPerCopy,
+    arabicCost,
+    langsCost,
     shipping,
     coverDesign,
     totalCost,
