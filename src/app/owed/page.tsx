@@ -285,8 +285,8 @@ function HeldSection({ people, onChange }: { people: db.HeldPerson[]; onChange: 
         );
       })}
 
-      {showAdd && <AddPersonModal title="شخص ماسكله أمانة" amountLabel="المبلغ اللي ماسكه (ج.م)" onClose={() => { setShowAdd(false); onChange(); }}
-        onSave={(name, amount) => db.addHeldPerson(name, amount, getToday())} />}
+      {showAdd && <AddPersonModal title="شخص ماسكله أمانة" amountLabel="المبلغ اللي ماسكه (ج.م)" withWallet onClose={() => { setShowAdd(false); onChange(); }}
+        onSave={(name, amount, walletId) => db.addHeldPerson(name, amount, getToday(), walletId)} />}
       {entryFor && <HeldEntryModal personId={entryFor.id} kind={entryFor.kind} onClose={() => { setEntryFor(null); onChange(); }} />}
     </div>
   );
@@ -313,14 +313,16 @@ function WalletPicker({ walletId, onPick, label }: { walletId: string; onPick: (
   );
 }
 
-function AddPersonModal({ title, amountLabel, onSave, onClose }: {
-  title: string; amountLabel: string; onSave: (name: string, amount: number) => void; onClose: () => void;
+function AddPersonModal({ title, amountLabel, onSave, onClose, withWallet }: {
+  title: string; amountLabel: string; onSave: (name: string, amount: number, walletId?: string) => void; onClose: () => void; withWallet?: boolean;
 }) {
+  const app = useApp();
   const [name, setName] = useState('');
   const [amount, setAmount] = useState('');
+  const [walletId, setWalletId] = useState(app.wallets[0]?.id || '');
   const save = () => {
     if (!name.trim()) return;
-    onSave(name.trim(), parseFloat(amount) || 0);
+    onSave(name.trim(), parseFloat(amount) || 0, withWallet ? walletId : undefined);
     onClose();
   };
   return (
@@ -330,6 +332,7 @@ function AddPersonModal({ title, amountLabel, onSave, onClose }: {
           className="w-full p-3 border border-gray-200 rounded-xl text-sm outline-none focus:ring-2 focus:ring-emerald-500" />
         <input type="number" inputMode="decimal" value={amount} onChange={e => setAmount(e.target.value)} placeholder={amountLabel}
           className="w-full p-3 border border-gray-200 rounded-xl text-lg font-bold text-center outline-none focus:ring-2 focus:ring-emerald-500" />
+        {withWallet && <WalletPicker walletId={walletId} onPick={setWalletId} label="الفلوس داخلة على محفظة" />}
         <button onClick={save} disabled={!name.trim()}
           className="w-full bg-emerald-600 text-white py-4 rounded-xl font-bold disabled:opacity-50">حفظ</button>
       </div>

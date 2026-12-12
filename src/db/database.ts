@@ -1703,11 +1703,16 @@ export function getHeldLedger(): HeldPerson[] {
 export function heldBalance(p: HeldPerson): number {
   return p.entries.reduce((s, e) => s + (e.kind === 'receive' ? e.amount : -e.amount), 0);
 }
-export function addHeldPerson(name: string, openingAmount: number, date: string): HeldPerson {
+export function addHeldPerson(name: string, openingAmount: number, date: string, walletId?: string): HeldPerson {
   const list = getHeldLedger();
+  // The money he is holding sits in a wallet, so the opening amount moves it there once.
+  const hasWallet = !!walletId && getWallets().some(w => w.id === walletId);
+  if (openingAmount > 0 && hasWallet && walletId) adjustWalletBalance(walletId, openingAmount);
   const person: HeldPerson = {
     id: generateId(), name, createdAt: new Date().toISOString(),
-    entries: openingAmount > 0 ? [{ id: generateId(), kind: 'receive', amount: openingAmount, date, note: 'رصيد افتتاحي' }] : [],
+    entries: openingAmount > 0
+      ? [{ id: generateId(), kind: 'receive', amount: openingAmount, date, note: 'رصيد افتتاحي', walletId: hasWallet ? walletId : undefined }]
+      : [],
   };
   list.push(person);
   setStore(HELD_KEY, list);
