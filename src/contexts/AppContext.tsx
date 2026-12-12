@@ -95,7 +95,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const monthlyIncome = useMemo(() => transactions
     .filter(t => {
-      if (t.type !== 'income') return false;
+      if (t.type !== 'income' || t.countsAsIncome === false) return false;
       const d = new Date(t.date);
       return d.getFullYear() === currentYear && d.getMonth() === currentMonth;
     })
