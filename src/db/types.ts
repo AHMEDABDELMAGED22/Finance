@@ -225,6 +225,8 @@ export interface BookSettings {
   costPerCopy?: number;
   /** Shipping for the printed batch, one total number. */
   shippingCost?: number;
+  /** What the cover design cost him, paid once. Empty counts as zero. */
+  coverDesignCost?: number;
   /** Set once he turned the book profit into income, so it only happens once. */
   profitTransactionId?: string;
   profitRecognizedAmount?: number;

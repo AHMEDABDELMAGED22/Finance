@@ -1607,6 +1607,8 @@ const BOOK_KEYS = {
 // empty value only, so a price he typed himself is never overwritten and a cleared one stays cleared.
 const BOOK_ARABIC_PRICE_FLAG = 'mmm_migr_book_arabic_160_v1';
 const BOOK_LANGS_PRICE_FLAG = 'mmm_migr_book_langs_200_v1';
+// He paid 350 for the cover design before the field existed, so old settings get it once.
+const BOOK_COVER_COST_FLAG = 'mmm_migr_book_cover_350_v1';
 
 export function getBookSettings(): BookSettings {
   const rows = getStore<BookSettings>(BOOK_KEYS.settings);
@@ -1627,13 +1629,20 @@ export function getBookSettings(): BookSettings {
       changed = true;
     }
   }
+  if (!localStorage.getItem(BOOK_COVER_COST_FLAG)) {
+    localStorage.setItem(BOOK_COVER_COST_FLAG, '1');
+    if (typeof current.coverDesignCost !== 'number') {
+      current = { ...current, coverDesignCost: 350 };
+      changed = true;
+    }
+  }
   if (!changed) return current;
   const seeded: BookSettings = { ...current, updatedAt: new Date().toISOString() };
   setStore(BOOK_KEYS.settings, [seeded]);
   return seeded;
 }
 
-export function updateBookSettings(updates: Partial<Pick<BookSettings, 'arabicPrice' | 'langsPrice' | 'printCopies' | 'costPerCopy' | 'shippingCost' | 'profitTransactionId' | 'profitRecognizedAmount' | 'profitRecognizedDate'>>): BookSettings {
+export function updateBookSettings(updates: Partial<Pick<BookSettings, 'arabicPrice' | 'langsPrice' | 'printCopies' | 'costPerCopy' | 'shippingCost' | 'coverDesignCost' | 'profitTransactionId' | 'profitRecognizedAmount' | 'profitRecognizedDate'>>): BookSettings {
   const next: BookSettings = { ...getBookSettings(), ...updates, updatedAt: new Date().toISOString() };
   setStore(BOOK_KEYS.settings, [next]);
   return next;
@@ -1686,13 +1695,15 @@ export function getBookCosts() {
   const copies = s.printCopies && s.printCopies > 0 ? s.printCopies : sum.total;
   const perCopy = typeof s.costPerCopy === 'number' && s.costPerCopy > 0 ? s.costPerCopy : null;
   const shipping = typeof s.shippingCost === 'number' ? s.shippingCost : 0;
-  const totalCost = perCopy != null ? copies * perCopy + shipping : null;
+  const coverDesign = typeof s.coverDesignCost === 'number' ? s.coverDesignCost : 0;
+  const totalCost = perCopy != null ? copies * perCopy + shipping + coverDesign : null;
   const collected = sum.amount;
   const paidByMe = getBookPrintTotal();
   return {
     copies,
     perCopy,
     shipping,
+    coverDesign,
     totalCost,
     collected,
     paidByMe,

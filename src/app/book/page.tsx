@@ -46,6 +46,7 @@ export default function BookPage() {
   const [printCopies, setPrintCopies] = useState('');
   const [costPerCopy, setCostPerCopy] = useState('');
   const [shipping, setShipping] = useState('');
+  const [coverDesign, setCoverDesign] = useState('');
 
   // A payment he made himself toward the printing
   const [showPay, setShowPay] = useState(false);
@@ -74,6 +75,7 @@ export default function BookPage() {
     setPrintCopies(typeof s.printCopies === 'number' ? String(s.printCopies) : '');
     setCostPerCopy(typeof s.costPerCopy === 'number' ? String(s.costPerCopy) : '');
     setShipping(typeof s.shippingCost === 'number' ? String(s.shippingCost) : '');
+    setCoverDesign(typeof s.coverDesignCost === 'number' ? String(s.coverDesignCost) : '');
     setMounted(true);
   }, []);
 
@@ -102,7 +104,8 @@ export default function BookPage() {
   const copies = printCopies ? parseInt(printCopies, 10) : sum?.total ?? 0;
   const perCopy = costPerCopy ? parseInt(costPerCopy, 10) : null;
   const shippingValue = shipping ? parseInt(shipping, 10) : 0;
-  const totalCost = perCopy != null ? copies * perCopy + shippingValue : null;
+  const coverDesignValue = coverDesign ? parseInt(coverDesign, 10) : 0;
+  const totalCost = perCopy != null ? copies * perCopy + shippingValue + coverDesignValue : null;
   const collected = sum?.amount ?? 0;
   const profit = totalCost != null ? collected - totalCost : null;
   const soldCopies = sum?.paid ?? 0;
@@ -120,7 +123,7 @@ export default function BookPage() {
     refresh();
   };
 
-  const saveMoney = (field: 'printCopies' | 'costPerCopy' | 'shippingCost', raw: string) => {
+  const saveMoney = (field: 'printCopies' | 'costPerCopy' | 'shippingCost' | 'coverDesignCost', raw: string) => {
     const digits = normalizeDigits(raw).replace(/[^\d]/g, '');
     const value = digits ? parseInt(digits, 10) : undefined;
     if (field === 'printCopies') {
@@ -129,9 +132,12 @@ export default function BookPage() {
     } else if (field === 'costPerCopy') {
       setCostPerCopy(digits);
       db.updateBookSettings({ costPerCopy: value });
-    } else {
+    } else if (field === 'shippingCost') {
       setShipping(digits);
       db.updateBookSettings({ shippingCost: value });
+    } else {
+      setCoverDesign(digits);
+      db.updateBookSettings({ coverDesignCost: value });
     }
     refresh();
   };
@@ -303,7 +309,7 @@ export default function BookPage() {
       {/* التكلفة والربح */}
       <div className="bg-white rounded-xl p-4 border border-gray-100 shadow-sm space-y-3">
         <p className="text-sm font-bold text-gray-800">التكلفة والربح</p>
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid grid-cols-4 gap-2">
           <label className="block">
             <span className="text-[11px] font-bold text-gray-500">نسخ مطبوعة</span>
             <input
@@ -330,6 +336,16 @@ export default function BookPage() {
               inputMode="numeric"
               value={shipping}
               onChange={e => saveMoney('shippingCost', e.target.value)}
+              placeholder="٠"
+              className="mt-1 w-full bg-gray-50 border border-gray-200 rounded-lg px-2 py-2 text-sm font-extrabold text-gray-800 text-center"
+            />
+          </label>
+          <label className="block">
+            <span className="text-[11px] font-bold text-gray-500">تصميم الغلاف</span>
+            <input
+              inputMode="numeric"
+              value={coverDesign}
+              onChange={e => saveMoney('coverDesignCost', e.target.value)}
               placeholder="٠"
               className="mt-1 w-full bg-gray-50 border border-gray-200 rounded-lg px-2 py-2 text-sm font-extrabold text-gray-800 text-center"
             />
