@@ -26,6 +26,11 @@ const BOOK_EXPENSE_CATEGORY = 'طباعة المذكرة';
 /** Paying back a person from «عليّا لناس» books an expense under this category. */
 const DEBT_EXPENSE_CATEGORY = 'سداد دين';
 
+/** Arabic-Indic digits, the way every number on the site is written. */
+function arNumber(n: number): string {
+  return new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 }).format(n);
+}
+
 function generateId(): string {
   return Date.now().toString(36) + Math.random().toString(36).substr(2, 9);
 }
@@ -2381,7 +2386,7 @@ function getWalletMovementRows(): Transaction[] {
       amount: Math.abs(delta),
       walletId: a.walletId,
       date: a.date,
-      description: `تسوية رصيد المحفظة (من ${a.before} لـ ${a.after})`,
+      description: `تسوية رصيد المحفظة (من ${arNumber(a.before)} لـ ${arNumber(a.after)})`,
       category: 'تسوية محفظة',
       createdAt: a.createdAt,
       source: { label: 'الإعدادات', href: '/settings' },
