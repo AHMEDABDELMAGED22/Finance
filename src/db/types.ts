@@ -77,6 +77,11 @@ export interface Transaction {
   noWalletEffect?: boolean;
   /** False on an incoming row that is only a money move (an old book transfer), so it stays out of income totals. */
   countsAsIncome?: boolean;
+  /**
+   * Set on a line built on read from another page's record (the book, «ليا عند ناس», «ماسكها لناس»,
+   * a wallet fix). It is never saved: the page that owns the record still edits and deletes it there.
+   */
+  derivedFrom?: { label: string; href: string };
   createdAt: string;
 }
 

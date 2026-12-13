@@ -61,9 +61,15 @@ export function updateWalletBalance(walletId: string, newBalance: number): Walle
   const wallets = getWallets();
   const idx = wallets.findIndex(w => w.id === walletId);
   if (idx === -1) throw new Error('Wallet not found');
+  const before = wallets[idx].balance;
   wallets[idx].balance = newBalance;
   wallets[idx].updatedAt = new Date().toISOString();
   setStore(STORAGE_KEYS.wallets, wallets);
+  // A balance typed by hand moves real money the app never saw arrive or leave,
+  // so the difference gets its own line in the transactions list.
+  if (before !== newBalance) {
+    addWalletAdjustment({ walletId, before, after: newBalance, date: toDateStr(new Date()) });
+  }
   return wallets[idx];
 }
 
@@ -74,6 +80,33 @@ export function adjustWalletBalance(walletId: string, amount: number): void {
   wallets[idx].balance += amount;
   wallets[idx].updatedAt = new Date().toISOString();
   setStore(STORAGE_KEYS.wallets, wallets);
+}
+
+// ==================== تسويات رصيد المحفظة ====================
+// A balance typed by hand in settings is money that moved without the app seeing it.
+// Each fix is kept here so the transactions list can show it and the wallet's change
+// can be explained line by line.
+const WALLET_ADJUSTMENTS_KEY = 'mmm_wallet_adjustments';
+
+export interface WalletAdjustment {
+  id: string;
+  walletId: string;
+  /** The balance before he fixed it. */
+  before: number;
+  /** The balance he typed. */
+  after: number;
+  date: string;
+  createdAt: string;
+}
+
+export function getWalletAdjustments(): WalletAdjustment[] {
+  return getStore<WalletAdjustment>(WALLET_ADJUSTMENTS_KEY);
+}
+
+function addWalletAdjustment(input: { walletId: string; before: number; after: number; date: string }): void {
+  const list = getWalletAdjustments();
+  list.push({ ...input, id: generateId(), createdAt: new Date().toISOString() });
+  setStore(WALLET_ADJUSTMENTS_KEY, list);
 }
 
 // ==================== Income Sources ====================
@@ -328,7 +361,7 @@ export function deleteLesson(id: string): void {
     // Reverse the wallet adjustment
     adjustWalletBalance(lesson.paymentWalletId, -lesson.amountReceived);
     // Remove associated transaction
-    const txns = getTransactions().filter(t => t.lessonId !== id);
+    const txns = getStoredTransactions().filter(t => t.lessonId !== id);
     setStore(STORAGE_KEYS.transactions, txns);
   }
   setStore(STORAGE_KEYS.lessons, lessons.filter(l => l.id !== id));
@@ -409,13 +442,23 @@ export function collectLessonsBulk(lessonIds: string[], walletId: string, date: 
 
 // ==================== Transactions ====================
 
-export function getTransactions(): Transaction[] {
-  reconcilePaymentsAndSettlements();
+/** Only the rows the app wrote down. Used by everything that saves, so a built row is never stored. */
+function getStoredTransactions(): Transaction[] {
   return getStore<Transaction>(STORAGE_KEYS.transactions);
 }
 
+/**
+ * Every transaction, plus one line for each movement the app never wrote down itself:
+ * a book transfer, a repayment in «ليا عند ناس», an amanah in «ماسكها لناس», a wallet fix.
+ * So the wallet balance can be explained line by line, while income stays exactly as it was.
+ */
+export function getTransactions(): Transaction[] {
+  reconcilePaymentsAndSettlements();
+  return [...getStoredTransactions(), ...getWalletMovementRows()];
+}
+
 export function addTransaction(txn: Omit<Transaction, 'id' | 'createdAt'>): Transaction {
-  const transactions = getTransactions();
+  const transactions = getStoredTransactions();
   const newTxn: Transaction = { ...txn, id: generateId(), createdAt: new Date().toISOString() };
   transactions.push(newTxn);
   setStore(STORAGE_KEYS.transactions, transactions);
@@ -477,7 +520,7 @@ export function addTransfer(amount: number, fromWalletId: string, toWalletId: st
 }
 
 export function updateTransaction(id: string, updates: Partial<Transaction>): Transaction {
-  const txns = getTransactions();
+  const txns = getStoredTransactions();
   const idx = txns.findIndex(t => t.id === id);
   if (idx === -1) throw new Error('Transaction not found');
   const old = txns[idx];
@@ -512,7 +555,7 @@ export function updateTransaction(id: string, updates: Partial<Transaction>): Tr
 }
 
 export function deleteTransaction(id: string): void {
-  const txns = getTransactions();
+  const txns = getStoredTransactions();
   const txn = txns.find(t => t.id === id);
   if (!txn) return;
 
@@ -869,7 +912,7 @@ export function deleteStudentPayment(id: string): void {
     adjustWalletBalance(p.walletId, -amountToReverse);
 
     // Remove associated transaction
-    const txns = getTransactions().filter(t => t.paymentId !== id && t.id !== p.transactionId);
+    const txns = getStoredTransactions().filter(t => t.paymentId !== id && t.id !== p.transactionId);
     setStore(STORAGE_KEYS.transactions, txns);
   }
   setStore(CENTER_KEYS.payments, payments.filter(x => x.id !== id));
@@ -1101,7 +1144,7 @@ export function deleteCenterSettlement(id: string): void {
   const s = settlements.find(x => x.id === id);
   if (s) {
     adjustWalletBalance(s.walletId, -s.amount);
-    const txns = getTransactions().filter(t => t.settlementId !== id && t.id !== s.transactionId);
+    const txns = getStoredTransactions().filter(t => t.settlementId !== id && t.id !== s.transactionId);
     setStore(STORAGE_KEYS.transactions, txns);
   }
   setStore(CENTER_KEYS.settlements, settlements.filter(x => x.id !== id));
@@ -1279,7 +1322,7 @@ export function exportAllData(): string {
     incomeSources: getIncomeSources(),
     students: getStudents(),
     lessons: getLessons(),
-    transactions: getTransactions(),
+    transactions: getStoredTransactions(),
     expenseCategories: getExpenseCategories(),
     obligations: getObligations(),
     settings: getSettings(),
@@ -1299,6 +1342,7 @@ export function exportAllData(): string {
     bookExtraStudents: getBookExtraStudents(),
     bookTracks: getStore<{ id: string; track: BookTrack }>(BOOK_KEYS.tracks),
     bookPrintPayments: getBookPrintPayments(),
+    walletAdjustments: getWalletAdjustments(),
   };
   return JSON.stringify(data, null, 2);
 }
@@ -1331,6 +1375,8 @@ export function importAllData(jsonString: string): boolean {
     if (data.bookExtraStudents) setStore(BOOK_KEYS.extras, data.bookExtraStudents);
     if (data.bookTracks) setStore(BOOK_KEYS.tracks, data.bookTracks);
     if (data.bookPrintPayments) setStore(BOOK_KEYS.printPayments, data.bookPrintPayments);
+    // Old backups have no wallet fixes in them, and the balances they carry are the truth.
+    setStore(WALLET_ADJUSTMENTS_KEY, data.walletAdjustments || []);
     return true;
   } catch (e) {
     console.error('Import failed:', e);
@@ -2207,4 +2253,141 @@ export function getBookSummary() {
     arabicAmount: sumOf(arabicPaid),
     langsAmount: sumOf(langsPaid),
   };
+}
+
+
+// ==================== سطور حركة الفلوس في المحافظ ====================
+// The book page, «ليا عند ناس», «ماسكها لناس» and a wallet fix all move real money without
+// writing a transaction of their own. Their records stay the source of truth, so the lines are
+// built from them on read: one line per movement, labelled with where it came from. Nothing is
+// stored, so the page that owns the record still edits and deletes it, and the wallet can never
+// move twice.
+
+export const LEDGER_ROW_PREFIX = 'wallet-move:';
+
+/** True on a line built on read from another page's record, not saved in the transactions list. */
+export function isLedgerRow(txn: Transaction): boolean {
+  return txn.id.startsWith(LEDGER_ROW_PREFIX);
+}
+
+interface WalletMovement {
+  key: string;
+  amount: number;
+  walletId: string;
+  date: string;
+  description: string;
+  category: string;
+  createdAt?: string;
+  source: { label: string; href: string };
+}
+
+/** Money that reached a wallet without being income: a book transfer, a repayment, an amanah. */
+function moneyInRow(m: WalletMovement): Transaction {
+  return {
+    id: `${LEDGER_ROW_PREFIX}${m.key}`,
+    type: 'income',
+    amount: m.amount,
+    walletId: m.walletId,
+    date: m.date,
+    description: m.description,
+    category: m.category,
+    countsAsIncome: false,
+    createdAt: m.createdAt || `${m.date}T00:00:00.000Z`,
+    derivedFrom: m.source,
+  };
+}
+
+/** Money that left a wallet without being an expense: a loan, a wallet fix. A transfer to nobody. */
+function moneyOutRow(m: WalletMovement): Transaction {
+  return {
+    id: `${LEDGER_ROW_PREFIX}${m.key}`,
+    type: 'transfer',
+    amount: m.amount,
+    walletId: m.walletId,
+    date: m.date,
+    description: m.description,
+    category: m.category,
+    createdAt: m.createdAt || `${m.date}T00:00:00.000Z`,
+    derivedFrom: m.source,
+  };
+}
+
+function getWalletMovementRows(): Transaction[] {
+  if (typeof window === 'undefined') return [];
+  const rows: Transaction[] = [];
+  const wallets = getWallets();
+  const hasWallet = (id?: string) => !!id && wallets.some(w => w.id === id);
+
+  // المذكرة: every student transfer that reached a wallet.
+  getBookPayments().forEach(p => {
+    const walletId = p.walletId;
+    if (!p.walletApplied || !walletId || !hasWallet(walletId) || !(p.amount > 0)) return;
+    // A transfer recorded before the book page touched wallets already has its own saved line.
+    if (migratedTransactionOf(p.id)) return;
+    rows.push(moneyInRow({
+      key: `book:${p.id}`,
+      amount: p.amount,
+      walletId,
+      date: p.date,
+      description: `مذكرة — تحويل من ${p.studentName}`,
+      category: 'المذكرة',
+      createdAt: p.createdAt,
+      source: { label: 'المذكرة', href: '/book' },
+    }));
+  });
+
+  // «ليا عند ناس»: a repayment comes in, an increase is money that left as a loan.
+  getOwedLedger().forEach(person => {
+    person.entries.forEach(e => {
+      const walletId = e.walletId;
+      if (!walletId || !hasWallet(walletId) || !(e.amount > 0)) return;
+      const shared = {
+        key: `owed:${person.id}:${e.id}`,
+        amount: e.amount,
+        walletId,
+        date: e.date,
+        category: 'فلوس ليا عند ناس',
+        source: { label: 'فلوس ليا عند ناس', href: '/owed' },
+      };
+      rows.push(e.kind === 'repay'
+        ? moneyInRow({ ...shared, description: `سداد من ${person.name}` })
+        : moneyOutRow({ ...shared, description: `خرجت لـ ${person.name}` }));
+    });
+  });
+
+  // «ماسكها لناس»: receiving an amanah. Giving it back already books its own transfer line.
+  getHeldLedger().forEach(person => {
+    person.entries.forEach(e => {
+      const walletId = e.walletId;
+      if (e.kind !== 'receive' || !walletId || !hasWallet(walletId) || !(e.amount > 0)) return;
+      rows.push(moneyInRow({
+        key: `held:${person.id}:${e.id}`,
+        amount: e.amount,
+        walletId,
+        date: e.date,
+        description: `أمانة من ${person.name} — مش فلوسك`,
+        category: 'ماسكها لناس',
+        source: { label: 'ماسكها لناس', href: '/owed' },
+      }));
+    });
+  });
+
+  // A wallet balance he typed by hand in settings.
+  getWalletAdjustments().forEach(a => {
+    const delta = a.after - a.before;
+    if (delta === 0 || !hasWallet(a.walletId)) return;
+    const shared = {
+      key: `adjust:${a.id}`,
+      amount: Math.abs(delta),
+      walletId: a.walletId,
+      date: a.date,
+      description: `تسوية رصيد المحفظة (من ${a.before} لـ ${a.after})`,
+      category: 'تسوية محفظة',
+      createdAt: a.createdAt,
+      source: { label: 'الإعدادات', href: '/settings' },
+    };
+    rows.push(delta > 0 ? moneyInRow(shared) : moneyOutRow(shared));
+  });
+
+  return rows;
 }
