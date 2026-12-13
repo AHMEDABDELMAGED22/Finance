@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { useApp } from '@/contexts/AppContext';
 import { getToday, getWalletIcon } from '@/lib/utils';
+import { isLedgerRow } from '@/db/database';
 import Modal from '@/components/Modal';
 
 export default function EditTransactionModal({
@@ -24,7 +25,8 @@ export default function EditTransactionModal({
   const [sourceId, setSourceId] = useState(txn?.incomeSourceId || '');
   const [confirmDelete, setConfirmDelete] = useState(false);
 
-  if (!txn || !txnId) return null;
+  // A line built from another page's record (the book, «ليا عند ناس», a wallet fix) is edited there.
+  if (!txn || !txnId || isLedgerRow(txn)) return null;
 
   const isIncome = txn.type === 'income';
   const isExpense = txn.type === 'expense';

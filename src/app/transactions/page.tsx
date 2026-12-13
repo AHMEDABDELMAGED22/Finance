@@ -5,15 +5,19 @@ import { useApp } from '@/contexts/AppContext';
 import { formatCurrency, formatDate, getToday, getMonthName, getWalletIcon, currentMonthKey, monthKeyOfDate, monthKeyLabel } from '@/lib/utils';
 import Modal from '@/components/Modal';
 import MonthNav from '@/components/MonthNav';
+import LedgerRowModal from '@/components/LedgerRowModal';
+import { isLedgerRow } from '@/db/database';
+import type { Transaction } from '@/db/types';
 
 export default function TransactionsPage() {
   const app = useApp();
-  const [filter, setFilter] = useState<'all' | 'income' | 'expense' | 'transfer'>('all');
+  const [filter, setFilter] = useState<'all' | 'income' | 'expense' | 'transfer' | 'moves'>('all');
   const [showIncomeModal, setShowIncomeModal] = useState(false);
   const [showExpenseModal, setShowExpenseModal] = useState(false);
   const [showTransferModal, setShowTransferModal] = useState(false);
   const [showFab, setShowFab] = useState(false);
   const [editTxnId, setEditTxnId] = useState<string | null>(null);
+  const [infoTxnId, setInfoTxnId] = useState<string | null>(null);
   const [monthKey, setMonthKey] = useState<string>('');
   useEffect(() => { setMonthKey(currentMonthKey()); }, []);
 
@@ -43,7 +47,21 @@ export default function TransactionsPage() {
     return Object.entries(map).sort((a, b) => (a[0] < b[0] ? 1 : -1));
   }, [app.transactions]);
 
-  const filtered = filter === 'all' ? monthTransactions : monthTransactions.filter(t => t.type === filter);
+  // «حركات المحفظة»: money that moved a wallet without being income or an expense.
+  const isMoneyMove = (t: Transaction) => isLedgerRow(t) || (t.type === 'transfer' && !t.targetWalletId);
+  const filtered = filter === 'all'
+    ? monthTransactions
+    : monthTransactions.filter(t => {
+      if (filter === 'income') return t.type === 'income' && t.countsAsIncome !== false;
+      if (filter === 'expense') return t.type === 'expense';
+      if (filter === 'transfer') return t.type === 'transfer' && !!t.targetWalletId;
+      return isMoneyMove(t);
+    });
+
+  // Money that reached the wallets this month without being income (book, repayments, amanah).
+  const movedIn = monthTransactions
+    .filter(t => isLedgerRow(t) && t.type === 'income')
+    .reduce((s, t) => s + t.amount, 0);
 
   const income = monthTransactions.filter(t => t.type === 'income' && t.countsAsIncome !== false).reduce((s, t) => s + t.amount, 0);
   const expenses = monthTransactions.filter(t => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
@@ -75,6 +93,8 @@ export default function TransactionsPage() {
     return Object.entries(groups).sort((a, b) => new Date(b[0]).getTime() - new Date(a[0]).getTime());
   }, [filtered]);
 
+  const infoTxn = infoTxnId ? app.transactions.find(t => t.id === infoTxnId) || null : null;
+
   const handleDelete = (id: string) => {
     if (confirm('هل أنت متأكد من حذف هذه المعاملة؟')) {
       app.deleteTransaction(id);
@@ -102,6 +122,12 @@ export default function TransactionsPage() {
           <p className={`text-sm font-bold ${net >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>{formatCurrency(net)}</p>
         </div>
       </div>
+
+      {movedIn > 0 && (
+        <p className="text-[11px] text-gray-500 text-center -mt-1">
+          فيه {formatCurrency(movedIn)} دخلت المحافظ الشهر ده ومش محسوبة دخل — باينة تحت في «حركات المحفظة».
+        </p>
+      )}
 
       {monthKey === 'all' && (
         <div className="bg-white rounded-xl p-4 shadow-sm border border-gray-100 space-y-2">
@@ -144,12 +170,13 @@ export default function TransactionsPage() {
       )}
 
       {/* Filter Tabs */}
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         {[
           { v: 'all' as const, l: 'الكل' },
           { v: 'income' as const, l: 'دخل' },
           { v: 'expense' as const, l: 'مصاريف' },
           { v: 'transfer' as const, l: 'تحويلات' },
+          { v: 'moves' as const, l: 'حركات المحفظة' },
         ].map(f => (
           <button key={f.v} onClick={() => setFilter(f.v)}
             className={`px-4 py-2 rounded-full text-sm font-medium transition-colors ${filter === f.v ? 'bg-emerald-500 text-white' : 'bg-white text-gray-600 border border-gray-200'}`}>
@@ -157,6 +184,12 @@ export default function TransactionsPage() {
           </button>
         ))}
       </div>
+
+      {filter === 'moves' && (
+        <p className="text-[11px] text-gray-500 leading-relaxed">
+          فلوس دخلت أو خرجت من المحافظ بس مش دخل ولا مصروف — عشان تعرف الرصيد اتغيّر من إيه.
+        </p>
+      )}
 
       {/* Transactions List */}
       {groupedByDate.length === 0 ? (
@@ -172,12 +205,23 @@ export default function TransactionsPage() {
               {txns.map(txn => {
                 const wallet = app.wallets.find(w => w.id === txn.walletId);
                 const targetWallet = txn.targetWalletId ? app.wallets.find(w => w.id === txn.targetWalletId) : null;
+                const moneyOut = txn.type === 'transfer' && !txn.targetWalletId;
+                const ledger = isLedgerRow(txn);
                 return (
-                  <div key={txn.id} className="flex items-center justify-between p-3 cursor-pointer active:bg-gray-50" onClick={() => setEditTxnId(txn.id)}>
+                  <div key={txn.id} className="flex items-center justify-between p-3 cursor-pointer active:bg-gray-50"
+                    onClick={() => (ledger ? setInfoTxnId(txn.id) : setEditTxnId(txn.id))}>
                     <div className="flex items-center gap-3 flex-1">
                       <span className="text-lg">{txn.type === 'income' ? '⬇️' : txn.type === 'expense' ? '⬆️' : '🔄'}</span>
                       <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium text-gray-800 truncate">{txn.description}</p>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <p className="text-sm font-medium text-gray-800 truncate">{txn.description}</p>
+                          {txn.countsAsIncome === false && (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-700 font-bold shrink-0">مش دخل</span>
+                          )}
+                          {moneyOut && (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-100 text-blue-700 font-bold shrink-0">مش مصروف</span>
+                          )}
+                        </div>
                         <p className="text-xs text-gray-400">
                           {txn.type === 'transfer' && targetWallet
                             ? `${wallet?.name} ← ${targetWallet.name}`
@@ -187,7 +231,7 @@ export default function TransactionsPage() {
                       </div>
                     </div>
                     <span className={`text-sm font-bold ${txn.type === 'income' ? 'text-green-600' : txn.type === 'expense' ? 'text-red-600' : 'text-blue-600'}`}>
-                      {txn.type === 'expense' ? '-' : txn.type === 'income' ? '+' : ''}{formatCurrency(txn.amount)}
+                      {txn.type === 'expense' || moneyOut ? '-' : txn.type === 'income' ? '+' : ''}{formatCurrency(txn.amount)}
                     </span>
                   </div>
                 );
@@ -226,6 +270,13 @@ export default function TransactionsPage() {
       <ExpenseModal isOpen={showExpenseModal} onClose={() => setShowExpenseModal(false)} />
       <TransferModal isOpen={showTransferModal} onClose={() => setShowTransferModal(false)} />
       {editTxnId && <EditTransactionModal txnId={editTxnId} onClose={() => { setEditTxnId(null); }} />}
+      {infoTxn && (
+        <LedgerRowModal
+          txn={infoTxn}
+          walletName={app.wallets.find(w => w.id === infoTxn.walletId)?.name}
+          onClose={() => setInfoTxnId(null)}
+        />
+      )}
     </div>
   );
 }

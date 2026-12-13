@@ -7,12 +7,14 @@ import { formatCurrency, formatDate, getToday, getDaysUntil, getWalletIcon, curr
 import Link from 'next/link';
 import Modal from '@/components/Modal';
 import EditTransactionModal from '@/components/EditTransactionModal';
+import LedgerRowModal from '@/components/LedgerRowModal';
 import MonthNav from '@/components/MonthNav';
 
 export default function Dashboard() {
   const app = useApp();
   const [activeModal, setActiveModal] = useState<string | null>(null);
   const [editTxnId, setEditTxnId] = useState<string | null>(null);
+  const [infoTxnId, setInfoTxnId] = useState<string | null>(null);
   const [txnFilter, setTxnFilter] = useState<'all' | 'income' | 'expense'>('all');
   const [summaryMonth, setSummaryMonth] = useState<string>('');
   const [book, setBook] = useState<{ paid: number; total: number } | null>(null);
@@ -46,7 +48,7 @@ export default function Dashboard() {
   }, [app.transactions]);
 
   const filteredTransactions = useMemo(() => {
-    if (txnFilter === 'income') return sortedTransactions.filter(t => t.type === 'income');
+    if (txnFilter === 'income') return sortedTransactions.filter(t => t.type === 'income' && t.countsAsIncome !== false);
     if (txnFilter === 'expense') return sortedTransactions.filter(t => t.type === 'expense');
     return sortedTransactions;
   }, [sortedTransactions, txnFilter]);
@@ -68,6 +70,8 @@ export default function Dashboard() {
       })
       .filter(c => c.hasPassed8 && c.owed > 0);
   }, [app.incomeSources, app.transactions]);
+
+  const infoTxn = infoTxnId ? app.transactions.find(t => t.id === infoTxnId) || null : null;
 
   return (
     <div className="px-4 pt-6 pb-24 space-y-4">
@@ -337,11 +341,13 @@ export default function Dashboard() {
               const isIncome = txn.type === 'income';
               const isExpense = txn.type === 'expense';
               const isTransfer = txn.type === 'transfer';
+              const moneyOut = isTransfer && !txn.targetWalletId;
+              const ledger = db.isLedgerRow(txn);
 
               return (
                 <div
                   key={txn.id}
-                  onClick={() => setEditTxnId(txn.id)}
+                  onClick={() => (ledger ? setInfoTxnId(txn.id) : setEditTxnId(txn.id))}
                   className="flex items-center justify-between p-3.5 hover:bg-gray-50/80 cursor-pointer transition-colors active:bg-gray-100"
                 >
                   <div className="flex items-center gap-3">
@@ -356,6 +362,12 @@ export default function Dashboard() {
                         }`}>
                           {isIncome ? 'إيداع' : isExpense ? 'سحب' : 'تحويل'}
                         </span>
+                        {txn.countsAsIncome === false && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded font-bold bg-amber-100 text-amber-700">مش دخل</span>
+                        )}
+                        {moneyOut && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded font-bold bg-blue-100 text-blue-700">مش مصروف</span>
+                        )}
                       </div>
                       <div className="flex items-center gap-2 text-xs text-gray-400 mt-0.5">
                         <span>{formatDate(txn.date)}</span>
@@ -374,10 +386,10 @@ export default function Dashboard() {
                       <span className={`text-sm font-extrabold block ${
                         isIncome ? 'text-green-600' : isExpense ? 'text-red-600' : 'text-blue-600'
                       }`}>
-                        {isExpense ? '-' : isIncome ? '+' : ''}{formatCurrency(txn.amount)}
+                        {isExpense || moneyOut ? '-' : isIncome ? '+' : ''}{formatCurrency(txn.amount)}
                       </span>
                     </div>
-                    <span className="text-gray-300 text-xs">✏️</span>
+                    <span className="text-gray-300 text-xs">{ledger ? '🔗' : '✏️'}</span>
                   </div>
                 </div>
               );
@@ -392,6 +404,13 @@ export default function Dashboard() {
       <LessonModal isOpen={activeModal === 'lesson'} onClose={() => setActiveModal(null)} />
       <TransferModal isOpen={activeModal === 'transfer'} onClose={() => setActiveModal(null)} />
       {editTxnId && <EditTransactionModal txnId={editTxnId} onClose={() => { setEditTxnId(null); app.refreshData(); }} />}
+      {infoTxn && (
+        <LedgerRowModal
+          txn={infoTxn}
+          walletName={app.wallets.find(w => w.id === infoTxn.walletId)?.name}
+          onClose={() => setInfoTxnId(null)}
+        />
+      )}
     </div>
   );
 }
