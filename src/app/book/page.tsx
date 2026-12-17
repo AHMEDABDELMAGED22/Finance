@@ -113,6 +113,11 @@ export default function BookPage() {
   const [date, setDate] = useState('');
   const [method, setMethod] = useState<WalletType>('instapay');
 
+  // Handing the copy over — its own fact, separate from the money
+  const [deliverTarget, setDeliverTarget] = useState<db.BookRow | null>(null);
+  const [deliverDate, setDeliverDate] = useState('');
+  const [showReceived, setShowReceived] = useState(false);
+
   // Add a name by hand
   const [showAdd, setShowAdd] = useState(false);
   const [newName, setNewName] = useState('');
@@ -152,6 +157,8 @@ export default function BookPage() {
   });
 
   const unpaid = rows.filter(r => !r.payment);
+  const received = rows.filter(r => !!r.delivery);
+  const notReceived = rows.filter(r => !r.delivery);
   const paidByMe = printPayments.reduce((s, p) => s + p.amount, 0);
 
   // التكلفة والربح: نفس حساب getBookCosts، عشان «حوّل الربح لدخل» ياخد نفس الرقم.
@@ -281,6 +288,33 @@ export default function BookPage() {
     refresh();
   };
 
+  const openDelivery = (row: db.BookRow) => {
+    setDeliverTarget(row);
+    setDeliverDate(row.delivery?.date ?? getToday());
+  };
+
+  const saveDelivery = () => {
+    if (!deliverTarget) return;
+    if (deliverTarget.delivery) {
+      db.updateBookDelivery(deliverTarget.delivery.id, { date: deliverDate || getToday() });
+    } else {
+      db.addBookDelivery({
+        studentId: deliverTarget.key,
+        studentName: deliverTarget.name,
+        date: deliverDate || getToday(),
+      });
+    }
+    setDeliverTarget(null);
+    refresh();
+  };
+
+  const removeDelivery = () => {
+    if (!deliverTarget?.delivery) return;
+    db.deleteBookDelivery(deliverTarget.delivery.id);
+    setDeliverTarget(null);
+    refresh();
+  };
+
   const switchTrack = (row: db.BookRow) => {
     const next: BookTrack = row.track === 'arabic' ? 'langs' : 'arabic';
     db.setBookTrackOverride(row.key, next);
@@ -369,6 +403,23 @@ export default function BookPage() {
           </div>
           <p className="text-[10px] text-gray-400 mt-2">الفلوس بتدخل رصيد المحفظة اللي حوّل عليها على طول، بس مش بتتحسب دخل لحد ما تدوس «حوّل الربح لدخل».</p>
         </div>
+      )}
+
+      {/* استلموا الكتاب — عدّاد بيفتح لستة مين خده ومين لسه */}
+      {sum && (
+        <button
+          onClick={() => setShowReceived(true)}
+          className="w-full bg-white rounded-xl p-4 border border-gray-100 shadow-sm flex items-center justify-between text-right"
+        >
+          <div className="min-w-0">
+            <p className="text-sm font-bold text-gray-800">📕 استلموا الكتاب</p>
+            <p className="text-[11px] text-gray-400">دوس تشوف مين خد المذكرة ومين لسه ما خدهاش</p>
+          </div>
+          <p className="text-xl font-extrabold text-gray-800 shrink-0">
+            {arNum(sum.received)}
+            <span className="text-sm font-bold text-gray-400"> / {arNum(sum.total)}</span>
+          </p>
+        </button>
       )}
 
       {/* التكلفة والربح */}
@@ -536,11 +587,26 @@ export default function BookPage() {
                   {paid ? '✓' : '○'}
                 </button>
 
+                <button
+                  onClick={() => openDelivery(row)}
+                  className={`w-10 h-10 rounded-full flex items-center justify-center text-base shrink-0 border-2 ${
+                    row.delivery
+                      ? 'bg-sky-600 text-white border-sky-600'
+                      : 'bg-white text-gray-300 border-dashed border-gray-300'
+                  }`}
+                  aria-label={row.delivery ? 'استلم الكتاب' : 'سجل استلام الكتاب'}
+                >
+                  📕
+                </button>
+
                 <button onClick={() => openRow(row)} className="flex-1 min-w-0 text-right">
                   <p className="font-bold text-sm text-gray-800 truncate">{row.name}</p>
                   <p className="text-[11px] text-gray-400 truncate">
                     {paid ? `${m.icon} ${m.label} • ${formatDate(paid.date)}` : 'لسه ما حوّلش'}
                   </p>
+                  {row.delivery && (
+                    <p className="text-[11px] text-sky-700 truncate">استلم الكتاب {formatDate(row.delivery.date)}</p>
+                  )}
                 </button>
 
                 <div className="text-left shrink-0 space-y-1">
@@ -745,6 +811,90 @@ export default function BookPage() {
           >
             إضافة
           </button>
+        </div>
+      </Modal>
+
+      {/* استلام نسخة بإيده — مش بيمس الفلوس */}
+      <Modal isOpen={!!deliverTarget} onClose={() => setDeliverTarget(null)} title="استلام المذكرة">
+        {deliverTarget && (
+          <div className="space-y-4">
+            <div className="bg-gray-50 rounded-xl p-3">
+              <p className="font-bold text-gray-800">{deliverTarget.name}</p>
+              <p className="text-[11px] text-gray-500">
+                {deliverTarget.group ? `${deliverTarget.centerName} • ${deliverTarget.group}` : deliverTarget.centerName} •{' '}
+                {deliverTarget.track === 'langs' ? 'لغات' : 'عربي'}
+              </p>
+            </div>
+
+            <p className="text-[11px] text-gray-500 leading-relaxed">
+              ده تسجيل إنه خد نسخته بإيده. مش بيمس الفلوس ولا الإجماليات، ومستقل عن التحويل.
+            </p>
+
+            <label className="block">
+              <span className="text-xs font-bold text-gray-600">تاريخ الاستلام</span>
+              <input
+                type="date"
+                value={deliverDate}
+                onChange={e => setDeliverDate(e.target.value)}
+                className="mt-1 w-full bg-gray-50 border border-gray-200 rounded-lg px-3 py-2.5 text-sm font-bold text-gray-800"
+              />
+            </label>
+
+            <button
+              onClick={saveDelivery}
+              className="w-full bg-sky-600 text-white py-3 rounded-xl font-bold"
+            >
+              {deliverTarget.delivery ? 'حفظ التعديل' : 'تم الاستلام ✓'}
+            </button>
+
+            {deliverTarget.delivery && (
+              <button onClick={removeDelivery} className="w-full text-xs text-red-500 py-1">
+                تراجع — شيل علامة الاستلام (التحويل مكانه)
+              </button>
+            )}
+          </div>
+        )}
+      </Modal>
+
+      {/* مين خد المذكرة ومين لسه */}
+      <Modal isOpen={showReceived} onClose={() => setShowReceived(false)} title="مين استلم المذكرة">
+        <div className="space-y-4">
+          <div>
+            <p className="text-xs font-bold text-gray-600 mb-1">معاهم الكتاب ({arNum(received.length)})</p>
+            {received.length === 0 ? (
+              <p className="text-xs text-gray-400">لسه محدش استلم.</p>
+            ) : (
+              <div className="space-y-1">
+                {received.map(r => (
+                  <button
+                    key={r.key}
+                    onClick={() => { setShowReceived(false); openDelivery(r); }}
+                    className="w-full bg-gray-50 rounded-lg px-3 py-2 flex items-center justify-between gap-2 text-right"
+                  >
+                    <span className="min-w-0">
+                      <span className="block text-sm font-bold text-gray-800 truncate">{r.name}</span>
+                      <span className="block text-[11px] text-gray-400 truncate">
+                        {r.group ? `${r.centerName} • ${r.group}` : r.centerName}
+                      </span>
+                    </span>
+                    <span className="text-left shrink-0">
+                      <span className="block text-[11px] font-bold text-sky-700">{formatDate(r.delivery!.date)}</span>
+                      <span className={`block text-[10px] ${r.payment ? 'text-emerald-600' : 'text-gray-400'}`}>
+                        {r.payment ? 'حوّل ✓' : 'لسه ما حوّلش'}
+                      </span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div>
+            <p className="text-xs font-bold text-gray-600 mb-1">لسه ما خدوش ({arNum(notReceived.length)})</p>
+            <p className="text-xs text-gray-500 leading-relaxed">
+              {notReceived.length ? notReceived.map(r => r.name).join(' • ') : 'كله خد ✓'}
+            </p>
+          </div>
         </div>
       </Modal>
     </div>

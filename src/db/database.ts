@@ -6,7 +6,7 @@ import {
   WalletType, TransactionType,
   CenterStudent, StudentSession, StudentPayment, CenterSettlement, CenterGroupSession, CenterCycleStats,
   CenterGroupCollection, Holding, AttendanceRecord, AttendanceCollection,
-  BookSettings, BookTrack, BookExtraStudent, BookPayment, BookPrintPayment
+  BookSettings, BookTrack, BookExtraStudent, BookPayment, BookPrintPayment, BookDelivery
 } from './types';
 
 const STORAGE_KEYS = {
@@ -1347,6 +1347,7 @@ export function exportAllData(): string {
     bookExtraStudents: getBookExtraStudents(),
     bookTracks: getStore<{ id: string; track: BookTrack }>(BOOK_KEYS.tracks),
     bookPrintPayments: getBookPrintPayments(),
+    bookDeliveries: getBookDeliveries(),
     walletAdjustments: getWalletAdjustments(),
   };
   return JSON.stringify(data, null, 2);
@@ -1380,6 +1381,7 @@ export function importAllData(jsonString: string): boolean {
     if (data.bookExtraStudents) setStore(BOOK_KEYS.extras, data.bookExtraStudents);
     if (data.bookTracks) setStore(BOOK_KEYS.tracks, data.bookTracks);
     if (data.bookPrintPayments) setStore(BOOK_KEYS.printPayments, data.bookPrintPayments);
+    if (data.bookDeliveries) setStore(BOOK_KEYS.deliveries, data.bookDeliveries);
     // Old backups have no wallet fixes in them, and the balances they carry are the truth.
     setStore(WALLET_ADJUSTMENTS_KEY, data.walletAdjustments || []);
     return true;
@@ -1825,6 +1827,7 @@ const BOOK_KEYS = {
   extras: 'mmm_book_extra_students',
   tracks: 'mmm_book_tracks',
   printPayments: 'mmm_book_print_payments',
+  deliveries: 'mmm_book_deliveries',
 } as const;
 
 // One-time prices Ahmed set: Arabic 160, languages 200 (2026-12-07). Each seed fills an
@@ -2054,6 +2057,36 @@ export function updateBookPayment(id: string, updates: Partial<Pick<BookPayment,
   setStore(BOOK_KEYS.payments, list);
 }
 
+// ==================== استلام المذكرة ====================
+// Handing a copy over is its own fact: every student gets the book when the group starts, and the
+// money comes later or not at all. Nothing here touches a wallet, a total or the profit.
+
+export function getBookDeliveries(): BookDelivery[] {
+  return getStore<BookDelivery>(BOOK_KEYS.deliveries);
+}
+
+/** One delivery per student: recording again just moves its date. */
+export function addBookDelivery(input: { studentId: string; studentName: string; date: string }): BookDelivery {
+  const list = getBookDeliveries().filter(d => d.studentId !== input.studentId);
+  const delivery: BookDelivery = { ...input, id: generateId(), createdAt: new Date().toISOString() };
+  list.push(delivery);
+  setStore(BOOK_KEYS.deliveries, list);
+  return delivery;
+}
+
+export function updateBookDelivery(id: string, updates: Partial<Pick<BookDelivery, 'date'>>): void {
+  const list = getBookDeliveries();
+  const idx = list.findIndex(d => d.id === id);
+  if (idx === -1) return;
+  list[idx] = { ...list[idx], ...updates };
+  setStore(BOOK_KEYS.deliveries, list);
+}
+
+/** Taking the tick off leaves the payment record exactly where it was. */
+export function deleteBookDelivery(id: string): void {
+  setStore(BOOK_KEYS.deliveries, getBookDeliveries().filter(d => d.id !== id));
+}
+
 /** Unticking a student drops his record and takes its money back out of the wallet. */
 export function deleteBookPayment(id: string): void {
   const list = getBookPayments();
@@ -2145,6 +2178,7 @@ export function addBookExtraStudent(name: string, track: BookTrack): BookExtraSt
 
 export function deleteBookExtraStudent(id: string): void {
   setStore(BOOK_KEYS.extras, getBookExtraStudents().filter(s => s.id !== id));
+  setStore(BOOK_KEYS.deliveries, getBookDeliveries().filter(d => d.studentId !== id));
   getBookPayments()
     .filter(p => p.studentId === id)
     .forEach(p => {
@@ -2191,6 +2225,8 @@ export interface BookRow {
   track: BookTrack;
   price: number | null;
   payment?: BookPayment;
+  /** The copy he handed over. Nothing to do with the payment above. */
+  delivery?: BookDelivery;
 }
 
 function bookPriceFor(track: BookTrack, settings: BookSettings): number | null {
@@ -2205,6 +2241,8 @@ export function getBookRows(): BookRow[] {
   const payments = getBookPayments();
   const byStudent: Record<string, BookPayment> = {};
   payments.forEach(p => { byStudent[p.studentId] = p; });
+  const byDelivery: Record<string, BookDelivery> = {};
+  getBookDeliveries().forEach(d => { byDelivery[d.studentId] = d; });
   const sourceName = (id: string) => getIncomeSources().find(s => s.id === id)?.nameAr || '';
 
   const rows: BookRow[] = getCenterStudents()
@@ -2219,6 +2257,7 @@ export function getBookRows(): BookRow[] {
         track,
         price: bookPriceFor(track, settings),
         payment: byStudent[st.id],
+        delivery: byDelivery[st.id],
       };
     });
 
@@ -2232,6 +2271,7 @@ export function getBookRows(): BookRow[] {
       track,
       price: bookPriceFor(track, settings),
       payment: byStudent[ex.id],
+      delivery: byDelivery[ex.id],
     });
   });
 
@@ -2250,6 +2290,8 @@ export function getBookSummary() {
   return {
     total: rows.length,
     paid: paidRows.length,
+    // Who physically has the book. Counted on its own so it never moves the money numbers.
+    received: rows.filter(r => !!r.delivery).length,
     amount: sumOf(paidRows),
     arabicTotal: arabicAll.length,
     langsTotal: langsAll.length,
