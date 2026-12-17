@@ -273,6 +273,20 @@ export interface BookPayment {
 }
 
 /**
+ * One student who physically took a copy of the book. Kept apart from the payment on purpose:
+ * he hands the copy over when the group starts, and the money comes later, or never.
+ */
+export interface BookDelivery {
+  id: string;
+  /** Center student id, or the extra-student id for a name added on the page. */
+  studentId: string;
+  studentName: string;
+  /** The day he handed the copy over. */
+  date: string;
+  createdAt: string;
+}
+
+/**
  * One payment Ahmed made himself toward printing the book. The money leaves the wallet he
  * chose, and the matching expense transaction keeps it in the normal expenses list.
  */
